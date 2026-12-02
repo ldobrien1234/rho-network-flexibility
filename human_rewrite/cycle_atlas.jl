@@ -681,11 +681,10 @@ end
 
 ## -------------------------- check (2): Fourier modes of the final state
 """
-    fourier_modes(result; k_max = 2 * κ_max)
+    cosine_coefficients(u; k_max = 2 * κ_max)
 
-Cosine coefficients of the final state of a result from `simulate_regions`,
-for the modes k = 0..k_max.  Returns `nothing` unless the integration
-ended in a steady state (status :steady_state).
+Cosine coefficients of one snapshot `u` (an N x 3 matrix with columns
+C, R, rho), for the modes k = 0..k_max.
 
 With no-flux boundaries on [0, L] = [0, pi], each species expands as
 
@@ -702,10 +701,7 @@ of N equally spaced points from 0 to L.
 Returns a vector with one named tuple (k, C, R, rho) per mode, where C, R
 and rho are the coefficients a_k of each species.
 """
-function fourier_modes(result; k_max = 2 * κ_max)
-    result.status == :steady_state || return nothing
-
-    u = result.u_final
+function cosine_coefficients(u; k_max = 2 * κ_max)
     N = size(u, 1)
     x = range(0, L; length = N)
     h = L / (N - 1)
@@ -723,6 +719,128 @@ function fourier_modes(result; k_max = 2 * κ_max)
         push!(modes, (k = k, C = a_k[1], R = a_k[2], rho = a_k[3]))
     end
     return modes
+end
+
+"""
+    fourier_modes(result; k_max = 2 * κ_max)
+
+Cosine coefficients (`cosine_coefficients`) of the final state of a result
+from `simulate_regions`, for the modes k = 0..k_max.  Returns `nothing`
+unless the integration ended in a steady state (status :steady_state).
+"""
+function fourier_modes(result; k_max = 2 * κ_max)
+    result.status == :steady_state || return nothing
+    return cosine_coefficients(result.u_final; k_max = k_max)
+end
+
+"""
+    largest_mode_time_series(result; k_max = 2 * κ_max)
+
+For a result from `simulate_regions` that did not settle (status
+:not_settled), the time series of the Fourier mode with the largest
+amplitude.
+
+The cosine coefficients (`cosine_coefficients`) of every snapshot give,
+for each mode k = 1..k_max, the amplitude over time
+
+    A_k(t) = sqrt(a_k(C, t)^2 + a_k(R, t)^2 + a_k(rho, t)^2),
+
+as in `dominant_mode`.  The mode kept is the one with the largest A_k(t)
+averaged over all snapshots.  Mode 0, the mean of each species, is left
+out.
+
+Returns a named tuple
+    k            the mode with the largest amplitude
+    times        the times of the snapshots
+    C, R, rho    the coefficient a_k of each species at each of `times`
+
+or `nothing` if the status is not :not_settled.
+"""
+function largest_mode_time_series(result; k_max = 2 * κ_max)
+    result.status == :not_settled || return nothing
+
+    # coefficients[n] holds the modes of snapshot n
+    coefficients = [cosine_coefficients(u; k_max = k_max) for u in result.snapshots]
+
+    # time-averaged amplitude of each mode k = 1..k_max
+    # (modes[k + 1] is mode k, since the vector starts at mode 0)
+    mean_amplitude = zeros(k_max)
+    for k in 1:k_max
+        A_k = [sqrt(modes[k + 1].C^2 + modes[k + 1].R^2 + modes[k + 1].rho^2) for modes in coefficients]
+        mean_amplitude[k] = sum(A_k) / length(A_k)
+    end
+    k = argmax(mean_amplitude)
+
+    return (k   = k,
+            times = result.times,
+            C   = [modes[k + 1].C   for modes in coefficients],
+            R   = [modes[k + 1].R   for modes in coefficients],
+            rho = [modes[k + 1].rho for modes in coefficients])
+end
+
+## -------------------------- oscillations ----------------------------
+"""
+    upward_crossings(times, values)
+
+The times at which `values` crosses zero from below: values[n] < 0 <=
+values[n + 1].  Each crossing time is found by linear interpolation
+between times[n] and times[n + 1].
+"""
+function upward_crossings(times, values)
+    crossings = Float64[]
+    for n in 1:length(values) - 1
+        if values[n] < 0 <= values[n + 1]
+            # where the straight line from (t_n, v_n) to (t_{n+1}, v_{n+1}) is zero
+            fraction = -values[n] / (values[n + 1] - values[n])
+            push!(crossings, times[n] + fraction * (times[n + 1] - times[n]))
+        end
+    end
+    return crossings
+end
+
+"""
+    is_oscillating(series; window = 0.5, min_periods = 3, spread = 0.1, tol = 1e-4)
+
+Whether the time series of a mode from `largest_mode_time_series` has a
+regular period.  Only the last `window` fraction of the run is used, so
+that the early transient is left out.
+
+The species used is the one whose coefficient a_k(t) varies most in the
+window (largest max - min).  Its mean over the window is subtracted, and
+the times at which it crosses that mean upwards (`upward_crossings`) are
+the starts of successive periods.  The series is oscillating if
+
+  - it varies by more than `tol` (max - min), so it is not at rest,
+  - there are at least `min_periods` periods in the window, and
+  - the periods are regular: their standard deviation is at most
+    `spread` times their mean.
+
+A damped oscillation also has a regular period, so this does not tell a
+limit cycle from a slowly settling oscillation.  With snapshots every
+`save_every` time units, periods shorter than about 2 * save_every
+cannot be resolved.
+"""
+function is_oscillating(series; window = 0.5, min_periods = 3, spread = 0.1, tol = 1e-4)
+    # the last `window` fraction of the run
+    t_start = series.times[end] - window * (series.times[end] - series.times[1])
+    in_window = series.times .>= t_start
+    times = series.times[in_window]
+
+    # the species whose coefficient varies most in the window
+    candidates = [series.C[in_window], series.R[in_window], series.rho[in_window]]
+    ranges     = [maximum(v) - minimum(v) for v in candidates]
+    values     = candidates[argmax(ranges)]
+
+    maximum(ranges) > tol || return false
+
+    # successive upward crossings of the mean mark the periods
+    crossings = upward_crossings(times, values .- sum(values) / length(values))
+    periods   = diff(crossings)
+    length(periods) >= min_periods || return false
+
+    mean_period = sum(periods) / length(periods)
+    std_period  = sqrt(sum((periods .- mean_period) .^ 2) / length(periods))
+    return std_period <= spread * mean_period
 end
 
 """
