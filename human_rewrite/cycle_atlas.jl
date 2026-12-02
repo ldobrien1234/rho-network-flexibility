@@ -197,19 +197,30 @@ end
 
 ## -------------------------- no steady-state mode --------------------
 """
-    intersect_no_steady_state_mode(region; k_min = κ_min, k_max = κ_max)
+    g_negative(k)
 
-Intersection of `region` with {g(-k^2) < 0 for k = k_min..k_max}, the Hopf
-theorem's condition g(eta) < 0 checked up to the mode k_max.  For a region
-that already has g(0) < 0, this removes the points that lie in a
-steady-state polygon of a band within 1..k_max, since the modes with
-g > 0 always form a band.
-
-At the mode mu = -k^2,
+The half-plane g(-k^2) < 0 in (C_2, C_3), where mode k has no real
+eigenvalue crossing zero.  At the mode mu = -k^2,
 
     g(mu) = (f_CC + mu d_C)(f_RR + mu d_R)(f_rhorho + mu d_rho) - (f_RR + mu d_R) C_2 + C_3,
 
 so g(mu) < 0 is the half-plane  -(f_RR + mu d_R) C_2 + C_3 < -(f_CC + mu d_C)(f_RR + mu d_R)(f_rhorho + mu d_rho).
+At k = 0 this is `g0_negative`.
+"""
+function g_negative(k)
+    mu = -k^2
+    return HalfSpace([-(f_RR + mu * d_R), 1.0],
+                     -(f_CC + mu * d_C) * (f_RR + mu * d_R) * (f_rhorho + mu * d_rho))
+end
+
+"""
+    intersect_no_steady_state_mode(region; k_min = κ_min, k_max = κ_max)
+
+Intersection of `region` with {g(-k^2) < 0 for k = k_min..k_max}
+(`g_negative`), the Hopf theorem's condition g(eta) < 0 checked up to the
+mode k_max.  For a region that already has g(0) < 0, this removes the
+points that lie in a steady-state polygon of a band within 1..k_max,
+since the modes with g > 0 always form a band.
 
 Modes above k_max are not checked yet, so a point with g > 0 only at
 higher modes is kept.
@@ -221,10 +232,7 @@ function intersect_no_steady_state_mode(region; k_min = κ_min, k_max = κ_max)
     region === nothing && return nothing
 
     for k in k_min:k_max
-        mu = -k^2
-        g_negative = HalfSpace([-(f_RR + mu * d_R), 1.0],
-                               -(f_CC + mu * d_C) * (f_RR + mu * d_R) * (f_rhorho + mu * d_rho))
-        region = intersection(region, g_negative)
+        region = intersection(region, g_negative(k))
         isempty(region) && return nothing
     end
 
@@ -234,15 +242,10 @@ end
 
 ## -------------------------- no Hopf mode ----------------------------
 """
-    intersect_no_hopf_mode(region; k_min = κ_min, k_max = κ_max)
+    Q_positive(k)
 
-Intersection of `region` with {Q(-k^2) > 0 for k = k_min..k_max}.  This is
-the set P_g'(B) = P_g(B) minus every Hopf polygon P_Q(B') from the
-classification theorem, checked up to the mode k_max.  For a region that
-already has Q(0) > 0, this removes the points that lie in a Hopf polygon
-of a band within 1..k_max, since the modes with Q < 0 always form a band.
-
-At the mode mu = -k^2, write p_ij = d_i + d_j and
+The half-plane Q(-k^2) > 0 in (C_2, C_3), where mode k has no complex pair
+crossing the imaginary axis.  At the mode mu = -k^2, write p_ij = d_i + d_j and
 
     A_ij(mu) = f_ii + f_jj + mu p_ij,
 
@@ -251,7 +254,25 @@ the trace of the (i, j) block of L(mu).  Then
     Q(mu) = -A_CR(mu) A_Crho(mu) A_Rrho(mu) + A_Crho(mu) C_2 + C_3,
 
 so Q(mu) > 0 is the half-plane  -A_Crho(mu) C_2 - C_3 < -A_CR(mu) A_Crho(mu) A_Rrho(mu).
-At mu = 0 this is `Q0_positive`.
+At k = 0 this is `Q0_positive`.
+"""
+function Q_positive(k)
+    mu = -k^2
+    A_CR   = f_CC + f_RR     + mu * (d_C + d_R)
+    A_Crho = f_CC + f_rhorho + mu * (d_C + d_rho)
+    A_Rrho = f_RR + f_rhorho + mu * (d_R + d_rho)
+    return HalfSpace([-A_Crho, -1.0], -A_CR * A_Crho * A_Rrho)
+end
+
+"""
+    intersect_no_hopf_mode(region; k_min = κ_min, k_max = κ_max)
+
+Intersection of `region` with {Q(-k^2) > 0 for k = k_min..k_max}
+(`Q_positive`).  This is the set P_g'(B) = P_g(B) minus every Hopf polygon
+P_Q(B') from the classification theorem, checked up to the mode k_max.
+For a region that already has Q(0) > 0, this removes the points that lie
+in a Hopf polygon of a band within 1..k_max, since the modes with Q < 0
+always form a band.
 
 Modes above k_max are not checked yet, so a point with Q < 0 only at
 higher modes is kept.
@@ -263,12 +284,7 @@ function intersect_no_hopf_mode(region; k_min = κ_min, k_max = κ_max)
     region === nothing && return nothing
 
     for k in k_min:k_max
-        mu = -k^2
-        A_CR   = f_CC + f_RR     + mu * (d_C + d_R)
-        A_Crho = f_CC + f_rhorho + mu * (d_C + d_rho)
-        A_Rrho = f_RR + f_rhorho + mu * (d_R + d_rho)
-        Q_positive = HalfSpace([-A_Crho, -1.0], -A_CR * A_Crho * A_Rrho)
-        region = intersection(region, Q_positive)
+        region = intersection(region, Q_positive(k))
         isempty(region) && return nothing
     end
 
@@ -722,15 +738,22 @@ function cosine_coefficients(u; k_max = 2 * κ_max)
 end
 
 """
-    fourier_modes(result; k_max = 2 * κ_max)
+    mode_amplitude(u, k, u_star; k_max = 2 * κ_max)
 
-Cosine coefficients (`cosine_coefficients`) of the final state of a result
-from `simulate_regions`, for the modes k = 0..k_max.  Returns `nothing`
-unless the integration ended in a steady state (status :steady_state).
+The amplitude of mode k in the state `u` (an N x 3 matrix with columns C,
+R, rho), measured from the homogeneous steady state `u_star`:
+
+    A_k = sqrt((a_k(C) - a_k(C*))^2 + (a_k(R) - a_k(R*))^2 + (a_k(rho) - a_k(rho*))^2),
+
+with the cosine coefficients a_k from `cosine_coefficients`.  u* is
+uniform, so a_k(u*) = 0 for k >= 1 and A_k is the usual amplitude of a
+pattern.  For k = 0, a_0 is the mean and a_0(u*) = u*, so A_0 = |mean - u*|
+is how far the mean has moved from u*.
 """
-function fourier_modes(result; k_max = 2 * κ_max)
-    result.status == :steady_state || return nothing
-    return cosine_coefficients(result.u_final; k_max = k_max)
+function mode_amplitude(u, k, u_star; k_max = 2 * κ_max)
+    a_k = cosine_coefficients(u; k_max = k_max)[k + 1]     # the vector starts at mode 0
+    a_k_star = (k == 0) ? u_star : [0.0, 0.0, 0.0]
+    return sqrt((a_k.C - a_k_star[1])^2 + (a_k.R - a_k_star[2])^2 + (a_k.rho - a_k_star[3])^2)
 end
 
 """
@@ -847,42 +870,48 @@ end
     dominant_mode(result; k_max = 2 * κ_max, tol = 1e-4, runner_up_ratio = 0.5)
 
 The dominant Fourier mode of the final state of a result from
-`simulate_regions`: the mode k = 1..k_max with the largest amplitude
+`simulate_regions`: the mode k = 1..k_max with the largest amplitude A_k
+(`mode_amplitude`).  The species are on comparable scales because the
+lift puts u* at (1, 1, 1).
 
-    A_k = sqrt(a_k(C)^2 + a_k(R)^2 + a_k(rho)^2),
-
-combining the three species' coefficients from `fourier_modes`.  The
-species are on comparable scales because the lift puts u* at (1, 1, 1).
+Mode 0 is not ranked with the others: a pattern of finite amplitude
+nearly always moves the mean too, and ranking A_0 would hide the pattern.
+It is only used to tell apart the uniform final states.
 
 Returns a named tuple
-    k           the dominant mode, or 0 if every A_k is below `tol`
-                (the final state is homogeneous)
+    k           the dominant mode, or 0 if every A_k (k >= 1) is below
+                `tol` (the final state is uniform)
     runner_up   the mode with the second largest amplitude, if that
                 amplitude is at least `runner_up_ratio` times the largest;
                 otherwise `nothing`
+    uniform     for k = 0, which uniform state: :u_star if A_0 = |mean - u*|
+                is below `tol`, :other if not; `nothing` for a pattern
 
 or `nothing` if the solver did not reach a steady state.
 """
 function dominant_mode(result; k_max = 2 * κ_max, tol = 1e-4, runner_up_ratio = 0.5)
-    modes = fourier_modes(result; k_max = k_max)
-    modes === nothing && return nothing
+    result.status == :steady_state || return nothing
+    u = result.u_final
 
-    # leave out k = 0, which is the mean of each species
-    patterned  = filter(mode -> mode.k >= 1, modes)
-    amplitudes = [sqrt(mode.C^2 + mode.R^2 + mode.rho^2) for mode in patterned]
+    # amplitudes[k] is A_k for k = 1..k_max
+    amplitudes = [mode_amplitude(u, k, result.u_star; k_max = k_max) for k in 1:k_max]
 
-    maximum(amplitudes) < tol && return (k = 0, runner_up = nothing)
+    # uniform final state: u* or another uniform state
+    if maximum(amplitudes) < tol
+        A_0 = mode_amplitude(u, 0, result.u_star; k_max = k_max)
+        return (k = 0, runner_up = nothing, uniform = (A_0 < tol) ? :u_star : :other)
+    end
 
     # modes sorted from largest to smallest amplitude
     order  = sortperm(amplitudes; rev = true)
     first  = order[1]
     second = order[2]
 
-    k         = patterned[first].k
+    k         = first
     # runner_up is the second largest mode if it is at least 0.5 (default) times
     # the largest. Otherwise, it's nothing.
-    runner_up = amplitudes[second] >= runner_up_ratio * amplitudes[first] ? patterned[second].k : nothing
-    return (k = k, runner_up = runner_up)
+    runner_up = amplitudes[second] >= runner_up_ratio * amplitudes[first] ? second : nothing
+    return (k = k, runner_up = runner_up, uniform = nothing)
 end
 
 ## -------------------------- plots -----------------------------------
@@ -1050,8 +1079,10 @@ The plot of all regions (`plot_regions`) with the sampled points from
 `simulate_regions`, coloured by their mode, with one legend entry per mode.
 The marker says how the run ended:
 
-  - filled circle   steady state; one mode dominates (`dominant_mode`)
+  - filled circle   steady state; one mode dominates (`dominant_mode`);
+                    black is u* itself
   - hollow circle   steady state; there is a runner-up mode of similar size
+  - black square    steady state that is uniform but not u*
   - star            oscillating; the colour is the mode with the largest
                     amplitude over time (`oscillating_mode`)
   - grey cross      neither a steady state nor an oscillation (not
@@ -1072,22 +1103,28 @@ function plot_dominant_modes(results)
     scatter!(plt, Float64[results[i].C_2 for i in neither], Float64[results[i].C_3 for i in neither];
              marker = :xcross, color = :grey, markersize = 4, label = "no steady state or oscillation")
 
+    # uniform steady states other than u*
+    other_uniform = [i for i in eachindex(results) if dominant[i] !== nothing && dominant[i].uniform == :other]
+    scatter!(plt, Float64[results[i].C_2 for i in other_uniform], Float64[results[i].C_3 for i in other_uniform];
+             marker = :rect, color = :black, markersize = 4, markerstrokewidth = 0,
+             label = "uniform, not u*")
+
     # every mode that appears, at a steady state or in an oscillation;
-    # mode 0 is the homogeneous state
-    steady_modes = [d.k for d in dominant if d !== nothing]
+    # mode 0 is u* here, since the other uniform states are drawn above
+    steady_modes = [d.k for d in dominant if d !== nothing && d.uniform != :other]
     osc_modes    = [k for k in oscillating if k !== nothing]
     for k in sort(unique(vcat(steady_modes, osc_modes)))
         colour = (k == 0) ? :black : mode_colour[mod1(k, length(mode_colour))]
 
-        single = [i for i in eachindex(results) if dominant[i] !== nothing &&
-                  dominant[i].k == k && dominant[i].runner_up === nothing]
+        single = [i for i in eachindex(results) if dominant[i] !== nothing && dominant[i].k == k &&
+                  dominant[i].runner_up === nothing && dominant[i].uniform != :other]
         mixed  = [i for i in eachindex(results) if dominant[i] !== nothing &&
                   dominant[i].k == k && dominant[i].runner_up !== nothing]
         osc    = [i for i in eachindex(results) if oscillating[i] == k]
 
         # legend entry for the colour of mode k
         scatter!(plt, [NaN], [NaN]; color = colour, markersize = 4, markerstrokewidth = 0,
-                 label = (k == 0) ? "homogeneous" : "mode $k")
+                 label = (k == 0) ? "u*" : "mode $k")
 
         # filled circle: one mode dominates
         scatter!(plt, Float64[results[i].C_2 for i in single], Float64[results[i].C_3 for i in single];
@@ -1111,11 +1148,4 @@ end
 
 
 
-
-## -------------------------- run -------------------------------------
-results = simulate_regions(5)
-
-plot_regions()
-plot_hopf_eigenvalues(check_regions(5))
-plot_dominant_modes(results)
 
