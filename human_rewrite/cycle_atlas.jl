@@ -1022,20 +1022,40 @@ end
 ## -------------------------- dominant mode of the final state --------
 # Colour of each dominant mode k = 1, 2, ... (mode 0, homogeneous, is black).
 # They avoid the blue, orange and green of the regions (`region_colour`)
-# and the grey of the points that did not reach a steady state.
+# and the grey of the points that neither settled nor oscillated.
 const mode_colour = [:red, :purple, :saddlebrown, :deeppink, :navy, :gold,
                      :magenta, :olive, :maroon, :indigo, :cyan, :tan]
+
+"""
+    oscillating_mode(result)
+
+The mode that oscillates in a result from `simulate_regions` that did not
+settle: the mode with the largest amplitude (`largest_mode_time_series`),
+if its time series has a regular period (`is_oscillating`).
+
+Returns `nothing` if the status is not :not_settled or that mode does not
+oscillate.
+"""
+function oscillating_mode(result)
+    series = largest_mode_time_series(result)
+    series === nothing && return nothing
+    is_oscillating(series) || return nothing
+    return series.k
+end
 
 """
     plot_dominant_modes(results)
 
 The plot of all regions (`plot_regions`) with the sampled points from
-`simulate_regions`, coloured by the dominant Fourier mode of their final
-state (`dominant_mode`), with one legend entry per mode:
+`simulate_regions`, coloured by their mode, with one legend entry per mode.
+The marker says how the run ended:
 
-  - filled marker   one mode dominates
-  - hollow marker   there is a runner-up mode of similar size
-  - grey cross      the solver did not reach a steady state
+  - filled circle   steady state; one mode dominates (`dominant_mode`)
+  - hollow circle   steady state; there is a runner-up mode of similar size
+  - star            oscillating; the colour is the mode with the largest
+                    amplitude over time (`oscillating_mode`)
+  - grey cross      neither a steady state nor an oscillation (not
+                    settled without a regular period, blow-up or failure)
 
     results = simulate_regions(n_points)
     plot_dominant_modes(results)
@@ -1044,36 +1064,48 @@ function plot_dominant_modes(results)
     plt = plot_regions()
     title!(plt, "Dominant mode of the final state")
 
-    dominant = [dominant_mode(result) for result in results]
+    dominant    = [dominant_mode(result)    for result in results]
+    oscillating = [oscillating_mode(result) for result in results]
 
-    # points that did not reach a steady state
-    not_reached = findall(isnothing, dominant)
-    scatter!(plt, Float64[results[i].C_2 for i in not_reached], Float64[results[i].C_3 for i in not_reached];
-             marker = :xcross, color = :grey, markersize = 4, label = "no steady state")
+    # points that neither reached a steady state nor oscillate
+    neither = [i for i in eachindex(results) if dominant[i] === nothing && oscillating[i] === nothing]
+    scatter!(plt, Float64[results[i].C_2 for i in neither], Float64[results[i].C_3 for i in neither];
+             marker = :xcross, color = :grey, markersize = 4, label = "no steady state or oscillation")
 
-    # one colour per dominant mode; mode 0 is the homogeneous state
-    reached = filter(!isnothing, dominant)
-    for k in sort(unique([d.k for d in reached]))
+    # every mode that appears, at a steady state or in an oscillation;
+    # mode 0 is the homogeneous state
+    steady_modes = [d.k for d in dominant if d !== nothing]
+    osc_modes    = [k for k in oscillating if k !== nothing]
+    for k in sort(unique(vcat(steady_modes, osc_modes)))
         colour = (k == 0) ? :black : mode_colour[mod1(k, length(mode_colour))]
-        label  = (k == 0) ? "homogeneous" : "mode $k"
 
         single = [i for i in eachindex(results) if dominant[i] !== nothing &&
                   dominant[i].k == k && dominant[i].runner_up === nothing]
         mixed  = [i for i in eachindex(results) if dominant[i] !== nothing &&
                   dominant[i].k == k && dominant[i].runner_up !== nothing]
+        osc    = [i for i in eachindex(results) if oscillating[i] == k]
 
-        # filled: one mode dominates
+        # legend entry for the colour of mode k
+        scatter!(plt, [NaN], [NaN]; color = colour, markersize = 4, markerstrokewidth = 0,
+                 label = (k == 0) ? "homogeneous" : "mode $k")
+
+        # filled circle: one mode dominates
         scatter!(plt, Float64[results[i].C_2 for i in single], Float64[results[i].C_3 for i in single];
-                 color = colour, markersize = 4, markerstrokewidth = 0, label = label)
-        # hollow: a runner-up mode of similar size
+                 color = colour, markersize = 4, markerstrokewidth = 0, label = "")
+        # hollow circle: a runner-up mode of similar size
         scatter!(plt, Float64[results[i].C_2 for i in mixed], Float64[results[i].C_3 for i in mixed];
                  markercolor = :white, markerstrokecolor = colour,
                  markerstrokewidth = 1.5, markersize = 4, label = "")
+        # star: oscillating
+        scatter!(plt, Float64[results[i].C_2 for i in osc], Float64[results[i].C_3 for i in osc];
+                 marker = :star5, color = colour, markersize = 6, markerstrokewidth = 0, label = "")
     end
 
-    # legend entry explaining the hollow markers
+    # legend entries explaining the marker shapes
     scatter!(plt, [NaN], [NaN]; markercolor = :white, markerstrokecolor = :grey,
              markerstrokewidth = 1.5, label = "hollow: runner-up mode")
+    scatter!(plt, [NaN], [NaN]; marker = :star5, color = :grey, markersize = 6,
+             markerstrokewidth = 0, label = "star: oscillating")
     return plt
 end
 
