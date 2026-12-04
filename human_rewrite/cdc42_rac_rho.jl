@@ -49,10 +49,13 @@ using DifferentialEquations
 # --------------------------- model constants -------------------------
 # The diagonal of the Jacobian, f_ii, is set in cycle_atlas.jl; the lift
 # there chooses the self-activation amplitudes a_ii to produce it.
-# With d = (1.8, 0.1, 0.15) and f = (-4.0, 1.4, 0.5) there are Hopf bands,
-# but only with C_2 < 0.
-# Baseline values with C_2 > 0 and steady-state bands only:
-#   d = (0.05, 0.5, 0.05), f = (-5.0, -1.0, -5.0)
+# Two parameter sets (d in this file, f in cycle_atlas.jl), both n_hill = 3:
+#   Hopf, with autocatalysis (f_RR, f_rhorho > 0), C_2 < 0:
+#     d = (1.8, 0.1, 0.15),  f = (-4.0, 1.4, 0.5)
+#     3 Hopf bands, 1 steady-state band and 4 mixed regions.
+#   Steady state, no autocatalysis (every a_ii = 0), C_2 > 0:
+#     d = (0.05, 0.5, 0.05), f = (-5.0, -1.0, -5.0)
+#     7 steady-state bands.
 
 # Diffusion coefficients
 const d_C   = 1.8
@@ -64,11 +67,14 @@ const d_rho = 0.15
 # stay positive (see the header).
 
 # Hill order (n in the equations above).
-# Chosen for stability of the PDE runs, not from the biology.  Tested
-# 2026-11-25 with n = 1..4, when f_ii > 0 still came from negative decay
-# rates: no n removed the blow-up, larger n blew up sooner, and n = 1 was
-# the only value for which any Hopf-region run stayed bounded.
-const n_hill = 1
+# Without autocatalysis, concentrations stay positive only if each decay
+# rate outweighs the regulation, weighted by H(1) / |H'(1)| for each edge.
+# For n = 1 every weight is >= 1, so J - k^2 D is diagonally dominant and
+# no mode can be unstable (Gershgorin).  n = 3 makes the weights about
+# 0.4, so steady-state bands exist without autocatalysis.
+# (n = 1 was used before, when f_ii > 0 came from negative decay rates
+# and only n = 1 kept some Hopf runs bounded; that no longer applies.)
+const n_hill = 3
 
 # Hill thresholds
 const K_C    = 0.5

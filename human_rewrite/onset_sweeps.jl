@@ -201,30 +201,24 @@ end
     sweep_range(path; fraction = 0.5, s_limit = 5.0)
 
 The range s_min <= s <= s_max of a sweep along `path` (from
-`onset_paths`), worked out from the lines of the theory
-rather than from eigenvalues.
+`onset_paths`).
 
-  - s_max: going along `normal` (s > 0), the path stays in the region
-    k..k until it reaches one of the region's edges.
+  - s_max = s_limit: going along `normal` (s > 0), the path crosses the
+    onset line of mode k into the region k..k and keeps going, through
+    whatever regions lie beyond it, for the full distance s_limit.
   - s_min: going against `normal` (s < 0), every mode stays stable until
-    the path reaches one of the lines of `stable_halfplanes`.
-
-Each end is `fraction` of the distance to that boundary (half by
-default), so the sweep stops well short of the next instability, and at
-most `s_limit` in size, in case the set is unbounded in that direction.
+    the path reaches one of the lines of `stable_halfplanes`.  The sweep
+    stops `fraction` of the way there (half by default), well short of
+    the next instability, and at most `s_limit` from the onset line.
 
 Returns a named tuple (s_min, s_max).
 """
 function sweep_range(path; fraction = 0.5, s_limit = 5.0)
-    # unstable side: the edges of the region k..k
-    region_halfplanes = constraints_list(onset_region(path.kind, path.k)) # get half-planes of region from LazySets.jl
-    to_region_edge    = distance_to_boundary(path.foot, path.normal, region_halfplanes)
-
     # stable side: the lines where some mode becomes unstable
     to_instability = distance_to_boundary(path.foot, -path.normal, stable_halfplanes())
 
     s_min = -min(fraction * to_instability, s_limit)
-    s_max =  min(fraction * to_region_edge, s_limit)
+    s_max = s_limit
     return (s_min = s_min, s_max = s_max)
 end
 
@@ -342,24 +336,47 @@ end
 
 ## -------------------------- plots -----------------------------------
 """
+    step_style(step)
+
+Marker shape, colour and legend label of one step of a sweep:
+
+  - circle        steady state, coloured by its dominant mode (black: u*)
+  - square        steady state that is uniform but not u* (black)
+  - star          oscillating, coloured by the oscillating mode
+  - grey cross    neither a steady state nor an oscillation
+"""
+function step_style(step)
+    if step.dominant !== nothing && step.dominant.uniform == :other
+        k, marker, label = 0, :rect, "uniform, not u*"
+    elseif step.dominant !== nothing
+        k      = step.dominant.k
+        marker = :circle
+        label  = (k == 0) ? "u*" : "mode $k"
+    elseif step.oscillating !== nothing
+        k, marker, label = step.oscillating, :star5, "mode $(step.oscillating), oscillating"
+    else
+        k, marker, label = nothing, :xcross, "neither"
+    end
+    colour = (k === nothing) ? :grey : (k == 0) ? :black : mode_colour[mod1(k, length(mode_colour))]
+    return (marker = marker, colour = colour, label = label)
+end
+
+"""
     plot_sweep(path, steps)
 
 Amplitude (`step_amplitude`) against s for one sweep, with the linear
-onset s = 0 as a dashed line.  Forward steps are filled markers and
-backward steps hollow, joined by a solid and a dotted grey line.  The
-colour is the mode, as in `plot_dominant_modes`:
-
-  - circle        steady state, coloured by its dominant mode (black: u*)
-  - square        steady state that is uniform but not u* (black, with
-                  amplitude A_0 = |mean - u*|)
-  - star          oscillating, coloured by the oscillating mode
-  - grey cross    neither a steady state nor an oscillation
+onset s = 0 as a dashed line.  Forward steps are small filled markers
+and backward steps larger rings around them, joined by a solid and a
+dotted grey line.  Where the two directions agree, the dot sits inside a
+ring of the same colour; where they differ (hysteresis), the colours or
+heights differ.  Shapes and colours are from `step_style`; a uniform
+state other than u* is plotted at its amplitude A_0 = |mean - u*|.
 """
 function plot_sweep(path, steps)
     kind_text = (path.kind == :steady_state) ? "steady-state" : "Hopf"
     plt = plot(xlabel = "s  (signed distance past the onset of mode $(path.k))",
                ylabel = "amplitude A_k", legend = :outerright,
-               title = "$kind_text sweep, mode $(path.k):  forward filled, backward hollow",
+               title = "$kind_text sweep, mode $(path.k):  forward dot, backward ring",
                titlefontsize = 10)
     vline!(plt, [0.0]; color = :black, linestyle = :dash, label = "linear onset")
 
@@ -370,35 +387,28 @@ function plot_sweep(path, steps)
     plot!(plt, [step.s for step in backward], [step.amplitude for step in backward];
           color = :grey, linestyle = :dot, label = "")
 
-    # one legend entry per colour and per marker shape, each shown once
-    labelled = Set{String}()
-    legend_once(label) = label in labelled ? "" : (push!(labelled, label); label)
-
-    for step in steps
+    # backward steps first, as larger white-filled rings; the forward dots
+    # drawn after them sit on top, so both stay visible
+    for step in vcat(backward, forward)
+        style  = step_style(step)
         filled = step.direction == :forward
-        if step.dominant !== nothing && step.dominant.uniform == :other
-            k      = 0
-            marker = :rect
-            label  = "uniform, not u*"
-        elseif step.dominant !== nothing
-            k      = step.dominant.k
-            marker = :circle
-            label  = (k == 0) ? "u*" : "mode $k"
-        elseif step.oscillating !== nothing
-            k      = step.oscillating
-            marker = :star5
-            label  = "mode $k, oscillating"
-        else
-            k      = nothing
-            marker = :xcross
-            label  = "neither"
-        end
-        colour = (k === nothing) ? :grey : (k == 0) ? :black : mode_colour[mod1(k, length(mode_colour))]
-
-        scatter!(plt, [step.s], [step.amplitude]; marker = marker, markersize = 5,
-                 markercolor = filled ? colour : :white, markerstrokecolor = colour,
-                 markerstrokewidth = filled ? 0 : 1.5, label = legend_once(label))
+        scatter!(plt, [step.s], [step.amplitude]; marker = style.marker,
+                 markersize        = filled ? 4 : 9,
+                 markercolor       = filled ? style.colour : :white,
+                 markerstrokecolor = style.colour,
+                 markerstrokewidth = filled ? 0 : 1.5,
+                 label = "")
     end
+
+    # legend: one entry per outcome, then one per direction
+    for style in unique(step_style.(steps))
+        scatter!(plt, [NaN], [NaN]; marker = style.marker, markercolor = style.colour,
+                 markerstrokewidth = 0, label = style.label)
+    end
+    scatter!(plt, [NaN], [NaN]; marker = :circle, markersize = 4, markercolor = :grey,
+             markerstrokewidth = 0, label = "forward")
+    scatter!(plt, [NaN], [NaN]; marker = :circle, markersize = 9, markercolor = :white,
+             markerstrokecolor = :grey, markerstrokewidth = 1.5, label = "backward")
     return plt
 end
 
@@ -412,7 +422,3 @@ function plot_sweeps(sweeps)
     return plot(panels...; layout = (length(panels), 1), size = (900, 300 * length(panels)),
                 left_margin = 5Plots.mm)
 end
-
-## -------------------------- run -------------------------------------
-sweeps = all_sweeps()
-plot_sweeps(sweeps)

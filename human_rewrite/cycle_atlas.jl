@@ -22,6 +22,7 @@ using Random
 using Plots
 using ForwardDiff
 using LinearAlgebra
+using Printf
 
 ## -------------------------- fixed parameters ------------------------
 # Diagonal of the Jacobian.  f_ii > 0 (needed for the Hopf bands) comes from
@@ -420,10 +421,16 @@ state whose Jacobian has the cycle values (C_2, C_3).
 
 We set the off-diagonal entries of the Jacobian according to:
 
-    f_Crho = -1                       (Rho -| Cdc42)
-    f_rhoC = -C_2                     (Cdc42 -| Rho, so C_2 = f_Crho f_rhoC)
+    f_Crho = -sqrt(|C_2|)             (Rho -| Cdc42)
+    f_rhoC = C_2 / f_Crho             (so C_2 = f_Crho f_rhoC)
     f_RC   = 1                        (fixed constant)
-    f_rhoR = C_3 / (f_RC f_Crho)      (so C_3 = f_RC f_rhoR f_Crho, i.e. f_rhoR = -C_3)
+    f_rhoR = C_3 / (f_RC f_Crho)      (so C_3 = f_RC f_rhoR f_Crho)
+
+So f_rhoC = -sqrt(C_2) (Cdc42 -| Rho) when C_2 > 0, and f_rhoC = +sqrt(-C_2)
+(Cdc42 -> Rho) when C_2 < 0.  Splitting C_2 evenly between the two edges
+keeps each edge small, so the decay rates needed for positive
+concentrations stay small (see `smallest_decay_rate`).  C_2 = 0 cannot be
+lifted, since then f_Crho = 0.
 
 This matches the signs assumed in cdc42_rac_rho.jl (Cdc42 and Rho inhibit
 each other, Rac activates Rho) when C_2 > 0 and C_3 < 0.  For other signs
@@ -455,8 +462,9 @@ where P_i is the production by regulation at u = 1,
 """
 function lift(C_2, C_3)
     # Jacobian entries
-    f_Crho = -1.0
-    f_rhoC = -C_2
+    C_2 != 0 || error("lift needs C_2 != 0")
+    f_Crho = -sqrt(abs(C_2))
+    f_rhoC = C_2 / f_Crho
     f_rhoR = C_3 / (f_RC * f_Crho)
 
     # Hill amplitudes of the regulation, from the Hill derivatives at u = 1
@@ -1149,3 +1157,53 @@ end
 
 
 
+
+## -------------------------- example patterns ------------------------
+# Colour of each species in the profile plots
+const species_colour = (C = :green, R = :blue, rho = :red)
+
+"""
+    plot_pattern(result)
+
+The final state of one run from `simulate_regions`: C, R and rho against
+x on [0, L], with u* = 1 as a dashed line.  The title gives the dominant
+mode (`dominant_mode`), the region and the point (C_2, C_3).
+"""
+function plot_pattern(result)
+    u = result.u_final                 # N x 3 matrix, columns C, R, rho
+    N = size(u, 1)
+    x = range(0, L; length = N)        # the solver's grid
+
+    k     = dominant_mode(result).k
+    title = @sprintf("mode %d, %s region %s, (C₂, C₃) = (%.3g, %.3g)",
+                     k, result.kind, region_label(result), result.C_2, result.C_3)
+
+    plt = plot(xlabel = "x", ylabel = "concentration", title = title, titlefontsize = 9,
+               legend = :outerright)
+    plot!(plt, x, u[:, 1]; color = species_colour.C,   linewidth = 2, label = "Cdc42")
+    plot!(plt, x, u[:, 2]; color = species_colour.R,   linewidth = 2, label = "Rac")
+    plot!(plt, x, u[:, 3]; color = species_colour.rho, linewidth = 2, label = "Rho")
+    hline!(plt, [1.0]; color = :black, linestyle = :dash, label = "u*")
+    return plt
+end
+
+"""
+    plot_patterns(results)
+
+One example pattern (`plot_pattern`) for each mode k >= 1 that dominates
+some steady state in `results` from `simulate_regions`: the first run
+where mode k dominates with no runner-up.  Panels are stacked by mode.
+"""
+function plot_patterns(results)
+    examples = Dict()                  # mode k => first run where k dominates alone
+    for result in results
+        d = dominant_mode(result)
+        d === nothing && continue      # did not reach a steady state
+        d.k >= 1 && d.runner_up === nothing || continue
+        haskey(examples, d.k) || (examples[d.k] = result)
+    end
+
+    panels = [plot_pattern(examples[k]) for k in sort(collect(keys(examples)))]
+    return plot(panels...; layout = (length(panels), 1), size = (800, 250 * length(panels)),
+                left_margin = 5Plots.mm)
+end
