@@ -201,15 +201,24 @@ end
     sweep_range(path; fraction = 0.5, s_limit = 5.0)
 
 The range s_min <= s <= s_max of a sweep along `path` (from
-`onset_paths`).
+`onset_paths`).  On the stable side (s < 0), every mode stays stable
+until the path reaches one of the lines of `stable_halfplanes`; call
+that distance `to_instability`.
 
-  - s_max = s_limit: going along `normal` (s > 0), the path crosses the
-    onset line of mode k into the region k..k and keeps going, through
-    whatever regions lie beyond it, for the full distance s_limit.
-  - s_min: going against `normal` (s < 0), every mode stays stable until
-    the path reaches one of the lines of `stable_halfplanes`.  The sweep
-    stops `fraction` of the way there (half by default), well short of
-    the next instability, and at most `s_limit` from the onset line.
+Steady-state sweeps:
+  - s_max = s_limit: the path crosses the onset line of mode k into the
+    region k..k and keeps going, through whatever regions lie beyond it,
+    for the full distance s_limit.
+  - s_min = -(`fraction` of `to_instability`, half by default), and at
+    most s_limit, so the sweep starts well short of the next instability.
+
+Hopf sweeps:
+  - s_max: the distance to the far edge of the Hopf region k..k, so the
+    sweep stays where only mode k oscillates.  Past it the path soon
+    crosses Q(0) = 0, where u* oscillates as a whole and the run escapes
+    to another uniform state.
+  - s_min = -s_max, or less if `fraction` of `to_instability` is
+    smaller, so the stable side gets as many steps as the unstable side.
 
 Returns a named tuple (s_min, s_max).
 """
@@ -217,8 +226,15 @@ function sweep_range(path; fraction = 0.5, s_limit = 5.0)
     # stable side: the lines where some mode becomes unstable
     to_instability = distance_to_boundary(path.foot, -path.normal, stable_halfplanes())
 
-    s_min = -min(fraction * to_instability, s_limit)
-    s_max = s_limit
+    if path.kind == :steady_state
+        s_max = s_limit
+        s_min = -min(fraction * to_instability, s_limit)
+    else
+        # unstable side: the edges of the Hopf region k..k (half-planes from LazySets)
+        region_halfplanes = constraints_list(onset_region(path.kind, path.k))
+        s_max = distance_to_boundary(path.foot, path.normal, region_halfplanes)
+        s_min = -min(s_max, fraction * to_instability)
+    end
     return (s_min = s_min, s_max = s_max)
 end
 
@@ -318,17 +334,20 @@ function sweep(path; n_steps = 20, N = 257, kick = 1e-4, seed = 1)
 end
 
 """
-    all_sweeps(; n_steps = 20)
+    all_sweeps(; n_steps = 20, n_steps_hopf = 41)
 
 A sweep (`sweep`) along every path from `onset_paths`, steady-state paths
-first, then Hopf paths.  Returns a vector with one named tuple
-(path, steps) per sweep.
+first, then Hopf paths.  Steady-state sweeps take `n_steps` steps each
+way; Hopf sweeps take `n_steps_hopf`, so that about half of them lie in
+the narrow Hopf region (see `sweep_range`).  Returns a vector with one
+named tuple (path, steps) per sweep.
 """
-function all_sweeps(; n_steps = 20)
+function all_sweeps(; n_steps = 20, n_steps_hopf = 41)
     sweeps = []
     for kind in (:steady_state, :hopf)
+        steps_per_sweep = (kind == :steady_state) ? n_steps : n_steps_hopf
         for path in onset_paths(kind)
-            push!(sweeps, (path = path, steps = sweep(path; n_steps = n_steps)))
+            push!(sweeps, (path = path, steps = sweep(path; n_steps = steps_per_sweep)))
         end
     end
     return sweeps

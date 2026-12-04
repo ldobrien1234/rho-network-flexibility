@@ -62,9 +62,31 @@ and no mode can go unstable (Gershgorin).
    state, an example profile for each steady pattern, and an example kymograph
    for each oscillating mode.
 3. **Onset sweeps** (`onset_sweeps.png`).  Crosses the onset line of each mode
-   slowly, forward then backward, starting from `u*` on the stable side.  Forward
-   steps are dots, backward steps are rings, so hysteresis shows as a dot and a
-   ring that disagree.
+   slowly, forward then backward, starting from `u*` on the stable side.  Each
+   step starts from the final state of the step before.  Steady-state sweeps
+   run on to `s = 5` past onset; Hopf sweeps stay inside their own Hopf region
+   `k..k` and take finer steps (41 instead of 20).  Forward steps are dots,
+   backward steps are rings, so hysteresis shows as a dot and a ring that
+   disagree.
+
+### Reading the markers
+
+The same markers are used in `dominant_modes.png` and `onset_sweeps.png`.  The
+colour gives the mode `k` (black for a uniform state).  In `dominant_modes.png`
+a hollow circle marks a steady pattern with a runner-up mode of similar size;
+in `onset_sweeps.png` the rings are the backward steps instead.
+
+| marker | meaning |
+|---|---|
+| black circle, `u*` | the run settled back to `u*` |
+| coloured circle, `mode k` | the run settled to a steady pattern dominated by mode `k` |
+| black square, `uniform, not u*` | the run settled to a uniform state other than `u*` |
+| coloured star, `mode k, oscillating` | the run did not settle, and its largest Fourier mode `k` oscillates with a regular period |
+| grey cross, `neither` | the run did not settle, but no regular oscillation was found: a slow transient (common right next to onset), an irregular or multi-mode oscillation, a period that the snapshots (5 time units apart) cannot resolve, or a solver failure or blow-up |
+
+On the sweep plots the height is the amplitude `A_k`: of the final state for a
+steady pattern, the largest over the last half of the run for an oscillation,
+and `|mean − u*|` for a uniform state.
 
 ## Current results
 
@@ -79,8 +101,14 @@ and no mode can go unstable (Gershgorin).
 * The unstable modes at `u*` match the theorem at all 160 points.
 * Hopf region `1..1` oscillates at mode 1, and the narrow part of `1..2` and
   `2..2` at mode 2.  Much of the rest goes to a uniform state far from `u*`.
-* In the sweeps, that distant uniform state takes over just past onset and
-  persists across the whole backward sweep.
+* Mode-1 sweep: supercritical.  Oscillation starts at the linear onset with
+  amplitude growing roughly like `√s`, and the backward sweep retraces it.
+* Mode-2 sweep: subcritical.  Forward, `u*` holds until `s ≈ 0.03`, then jumps
+  to a large oscillation (`A ≈ 0.29`); backward, that oscillation persists
+  to `s ≈ −0.18`, deep in the region where `u*` is stable.  Past `s ≈ 0.13`
+  the runs are irregular (`neither`).
+* Neither Hopf sweep reaches the distant uniform state.  It is still there
+  (Rac and Rho high), and the steady-state sweep falls into it past `s ≈ 2`.
 * The mode-3 kymograph row comes from a slowly drifting run, not a true
   oscillation.  Oscillations are detected from snapshots 5 time units apart,
   coarser than the periods of about 4–11.
