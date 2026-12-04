@@ -8,13 +8,14 @@
 #        sampled in every region, check that the unstable modes at u*
 #        are the ones the theorem predicts.
 #    (2) PDE runs.  From u* plus noise at points sampled in every
-#        region, plot the dominant mode of the final state, and an
-#        example pattern for each mode that appears.
+#        region, plot the dominant mode of the final state, an example
+#        pattern for each mode that appears, and an example kymograph
+#        for each mode that oscillates.
 #    (3) Onset sweeps.  Sweep slowly across the onset of each mode,
 #        forward and back, to show the branching behind (2).
 #
 #  Run from this folder:   julia check_regions.jl
-#  Figures are saved in output/check_regions/.
+#  Figures are saved in output/<set_name>/.
 # =====================================================================
 
 include("onset_sweeps.jl")      # includes cycle_atlas.jl
@@ -24,8 +25,12 @@ using Printf
 # Points sampled per region, for (1) and (2)
 const n_points = 20
 
-# Figures go in output/check_regions/ at the top of the repository
-const output_folder = joinpath(@__DIR__, "..", "output", "check_regions")
+# Name of the parameter set that is currently set; change it with the set
+# so that the figures of different sets are kept apart
+const set_name = "Hopf"
+
+# Figures go in output/<set_name>/, next to this script
+const output_folder = joinpath(@__DIR__, "output", set_name)
 mkpath(output_folder)
 
 ## -------------------------- (1) linear theory -----------------------
@@ -54,8 +59,13 @@ pde_results = simulate_regions(n_points)
 plt = plot_dominant_modes(pde_results)
 savefig(plt, joinpath(output_folder, "dominant_modes.png"))
 
+# example steady patterns, if any run ended in one
 plt = plot_patterns(pde_results)
-savefig(plt, joinpath(output_folder, "patterns.png"))
+plt === nothing || savefig(plt, joinpath(output_folder, "patterns.png"))
+
+# example oscillations, if any run oscillates
+plt = plot_kymographs(pde_results)
+plt === nothing || savefig(plt, joinpath(output_folder, "kymographs.png"))
 
 println("(2) PDE runs: $(length(pde_results)) runs, figures saved.")
 

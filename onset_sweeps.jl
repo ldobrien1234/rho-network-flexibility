@@ -1,433 +1,424 @@
 # =====================================================================
 #  onset_sweeps.jl
 #
-#  Quasistatic sweeps across the first Turing bifurcation in cycle space.
+#  Slow sweeps across the onset of instability in cycle space (C_2, C_3).
 #
-#  For k = 1, 2, 3 the k..k region of Theorem A has an edge on the neutral
-#  line of mode k,
-#     T_k :  g_k(C2, C3) = prod_i (f_ii - d_i k^2) - C2 (f_RR - d_R k^2) + C3 = 0,
-#  with mode k unstable where g_k > 0.  The path runs along the unit normal
-#  of T_k through the midpoint of that edge,
-#     (C2, C3)(s) = foot + s * nhat,      s < 0 stable,  s > 0 only mode k unstable,
-#  so s is signed distance from the linear onset.  At every step the kinetics
-#  are re-lifted (u* stays at (1,1,1)), the previous profile plus a tiny
-#  perturbation is relaxed to steady state, and the mode-k amplitude is
-#  recorded.  Forward (stable -> unstable) then backward.
+#  A sweep follows a straight path through (C_2, C_3) that crosses the
+#  line where mode k becomes unstable.  At each step along the path the
+#  rates are lifted again (u* stays at (1, 1, 1)), and the PDE starts from
+#  the final state of the previous step.  Sweeping forward (stable to
+#  unstable) and then backward shows whether the onset is
 #
-#  Supercritical onset: amplitude grows from zero like sqrt(s), forward and backward agree.
-#  Subcritical onset:   finite-amplitude jump at s >= 0, pattern persists to s < 0 on the way back.
+#    supercritical   the amplitude grows from zero, and forward and
+#                    backward agree;
+#    subcritical     the amplitude jumps to a finite value, and on the way
+#                    back the pattern persists past the onset (hysteresis).
 #
-#  The second half sweeps across the half-plane boundary W_0 (uniform Hopf).
-#
-#  Run:   julia -t 3 onset_sweeps.jl        Output in output/sweeps/.
+#  Two kinds of sweep:
+#    steady state    across g(-k^2) = 0 into the steady-state region k..k
+#    Hopf            across Q(-k^2) = 0 into the Hopf region k..k
 # =====================================================================
 
 include("cycle_atlas.jl")
 
-const SWEEP_DIR = joinpath(@__DIR__, "output", "sweeps")
-
-gk(C2, C3, k; f = F_DIAG, d = D_DIFF) = prod(f[i] - d[i]*k^2 for i in 1:3) - C2*(f[2] - d[2]*k^2) + C3
-
+## -------------------------- onset lines -----------------------------
 """
-Point at fraction `t` along the edge of the k..k region lying on T_k (ends ordered by C2; t = 0.5 is
-the midpoint), and the unit normal pointing to g_k > 0.
+    g(mu, C_2, C_3)
+
+g(mu) = det L(mu) at the point (C_2, C_3), with L(mu) = J + mu D:
+
+    g(mu) = (f_CC + mu d_C)(f_RR + mu d_R)(f_rhorho + mu d_rho) - (f_RR + mu d_R) C_2 + C_3.
+
+Mode k (mu = -k^2) has a real eigenvalue crossing zero where g(-k^2) = 0,
+and is unstable on the side g(-k^2) > 0.
 """
-function onset_path(k; t = 0.5, R = theorem_regions())
-    P = R[(k, k)]
-    scale = maximum(abs, last.(P))
-    on = filter(v -> abs(gk(v..., k)) < 1e-8scale, P)       # vertices on T_k (the edge may hold a collinear vertex)
-    length(on) >= 2 || error("the $k..$k region has no edge on T_$k")
-    a = on[argmin(first.(on))];  b = on[argmax(first.(on))]   # ends of the T_k edge
-    foot = a .+ t .* (b .- a)
-    gr = (-(F_DIAG[2] - D_DIFF[2]*k^2), 1.0)                 # gradient of g_k
-    nhat = gr ./ hypot(gr...)
-    return foot, nhat
+function g(mu, C_2, C_3)
+    return (f_CC + mu * d_C) * (f_RR + mu * d_R) * (f_rhorho + mu * d_rho) - (f_RR + mu * d_R) * C_2 + C_3
 end
 
-"Unstable modes along the path; returns the s-range on which only mode k is unstable (s > 0)."
-function path_extent(k, foot, nhat; smax = 5.0, ds = 1e-3)
-    s = ds
-    while s < smax
-        q = foot .+ s .* nhat
-        u, _ = unstable_modes(lift(q...))
-        u == [k] || break
-        s += ds
+"""
+    Q(mu, C_2, C_3)
+
+Q(mu) = a_1 a_2 - a_3 at the point (C_2, C_3).  With p_ij = d_i + d_j and
+A_ij(mu) = f_ii + f_jj + mu p_ij, the trace of the (i, j) block of L(mu),
+
+    Q(mu) = -A_CR(mu) A_Crho(mu) A_Rrho(mu) + A_Crho(mu) C_2 + C_3.
+
+Mode k (mu = -k^2) has a complex pair crossing the imaginary axis where
+Q(-k^2) = 0, and is unstable on the side Q(-k^2) < 0.
+"""
+function Q(mu, C_2, C_3)
+    A_CR   = f_CC + f_RR     + mu * (d_C + d_R)
+    A_Crho = f_CC + f_rhorho + mu * (d_C + d_rho)
+    A_Rrho = f_RR + f_rhorho + mu * (d_R + d_rho)
+    return -A_CR * A_Crho * A_Rrho + A_Crho * C_2 + C_3
+end
+
+## -------------------------- onset paths -----------------------------
+"""
+    onset_region(kind, k)
+
+The region k..k of the classification in which only mode k is unstable:
+`steady_state_region((k, k))` for kind :steady_state, and
+`hopf_region((k, k))` for kind :hopf.  `nothing` if it is empty.
+"""
+function onset_region(kind, k)
+    kind == :steady_state && return steady_state_region((k, k))
+    kind == :hopf         && return hopf_region((k, k))
+    error("kind must be :steady_state or :hopf, not $kind")
+end
+
+"""
+    onset_path(kind, k; t = 0.5)
+
+The straight path of a sweep for mode k:
+
+    (C_2, C_3)(s) = foot + s * normal.
+
+The region k..k of the given kind (`onset_region`) has an edge on the
+onset line of mode k:
+
+    :steady_state   g(-k^2) = 0, with mode k unstable where g(-k^2) > 0
+    :hopf           Q(-k^2) = 0, with mode k unstable where Q(-k^2) < 0
+
+`foot` is the point a fraction `t` of the way along that edge, from its
+end with the smaller C_2 (t = 0.5 is the midpoint).  `normal` is the unit
+normal to the line, pointing to the side where mode k is unstable, i.e.
+into the region.  Since |normal| = 1, s is the signed distance from the
+line: mode k is stable for s < 0 and unstable for s > 0.
+
+The normal comes from the gradient in (C_2, C_3) of the function that
+vanishes on the line:
+
+    grad g(-k^2) = (-(f_RR - k^2 d_R), 1)         normal along +grad g
+    grad Q(-k^2) = (A_Crho(-k^2), 1)              normal along -grad Q
+
+Returns a named tuple (foot, normal), or `nothing` if the region k..k is
+empty or has no edge on the line.
+"""
+function onset_path(kind, k; t = 0.5)
+    region = onset_region(kind, k)
+    region === nothing && return nothing
+
+    # the function that vanishes on the onset line, and the direction in
+    # which mode k becomes unstable
+    if kind == :steady_state
+        on_onset_line = (C_2, C_3) -> g(-k^2, C_2, C_3)
+        direction     = [-(f_RR - k^2 * d_R), 1.0]                       # +grad g
+    else
+        on_onset_line = (C_2, C_3) -> Q(-k^2, C_2, C_3)
+        A_Crho        = f_CC + f_rhorho - k^2 * (d_C + d_rho) 
+        direction     = -[A_Crho, 1.0]                                   # -grad Q
     end
-    s_hi = s - ds
-    s = -ds
-    while s > -smax
-        q = foot .+ s .* nhat
-        u, _ = unstable_modes(lift(q...))
-        isempty(u) || break
-        s -= ds
+
+    # vertices of the region on the onset line, up to rounding
+    vertices = vertices_list(region) #built-in function from LazySets.jl
+    scale    = maximum(abs(v[2]) for v in vertices)
+    on_line  = filter(v -> abs(on_onset_line(v[1], v[2])) < 1e-8 * scale, vertices) # keep vertices on the line g or Q = 0
+    length(on_line) >= 2 || return nothing
+
+    # the two ends of the edge, ordered by C_2
+    start  = on_line[argmin([v[1] for v in on_line])]
+    finish = on_line[argmax([v[1] for v in on_line])]
+    foot   = start + t * (finish - start) # t = 0.5, so going to the midpoint between vertices
+
+    normal = direction / norm(direction) # since the edge is a level set of g or Q
+
+    # starting point and normal direction
+    return (foot = foot, normal = normal)
+end
+
+"""
+    onset_paths(kind; t = 0.5)
+
+The paths (`onset_path`) of the sweeps of the given kind (:steady_state or
+:hopf) for every mode k = κ_min..κ_max (set in cycle_atlas.jl) that has
+one.  Modes whose region k..k is empty, or has no edge on the onset line,
+are left out.
+
+Returns a vector with one named tuple (kind, k, foot, normal) per mode.
+"""
+function onset_paths(kind; t = 0.5)
+    paths = []
+    for k in κ_min:κ_max
+        path = onset_path(kind, k; t = t)
+        path === nothing && continue
+        push!(paths, (kind = kind, k = k, foot = path.foot, normal = path.normal))
     end
-    return s + ds, s_hi                                      # (most negative stable s, largest single-mode s)
+    return paths
 end
 
-"LU factors of the implicit diffusion step (Neumann Laplacian on [0, L_DOM]), as in `simulate`."
-function imex_factors(p::RDParams, N; dt = 0.01)
-    h = L_DOM / (N - 1)
-    dl = fill(1.0 / h^2, N - 1);  d0 = fill(-2.0 / h^2, N);  du = fill(1.0 / h^2, N - 1)
-    du[1] = 2.0 / h^2;  dl[end] = 2.0 / h^2
-    Lap = Tridiagonal(dl, d0, du);  I_N = Diagonal(ones(N))
-    (lu(I_N - dt*p.dC*Lap), lu(I_N - dt*p.dR*Lap), lu(I_N - dt*p.drho*Lap))
+## -------------------------- how far a sweep goes ---------------------
+"""
+    distance_to_boundary(point, direction, halfplanes)
+
+How far one can go from `point` along the unit vector `direction` before
+leaving the set {a . x <= b for every HalfSpace(a, b) in `halfplanes`}.
+`point` must be in the set or on its boundary.
+
+Along x = point + s * direction,
+
+    a . x = a . point + s (a . direction),
+
+so a half-plane with a . direction > 0 is left at
+
+    s = (b - a . point) / (a . direction),
+
+(since a points outside of the half-plane) and one with 
+a . direction <= 0 is never left in that direction.  The
+distance is the smallest such s, or Inf if no half-plane is ever left.
+"""
+function distance_to_boundary(point, direction, halfplanes)
+    distance = Inf
+    for halfplane in halfplanes
+        a, b  = halfplane.a, halfplane.b
+        slope = dot(a, direction)
+        slope > 0 || continue
+        # distance parameterized by s
+        distance = min(distance, (b - dot(a, point)) / slope)
+    end
+    return distance
 end
 
-evolve!(C, R, rho, p::RDParams, facs, dt, nsteps, tol) =
-    _evolve!(C, R, rho, facs, true, p.bC, p.aC, p.KC, p.gC, p.bR, p.aR, p.KR, p.gR,
-             p.brho, p.arho1, p.Krho1, p.arho2, p.Krho2, p.grho, p.m, dt, nsteps, tol)
+"""
+    stable_halfplanes()
 
-"Relax (C,R,rho) in place under parameters p until max|du/dt| < tol or t > tmax."
-relax!(C, R, rho, p::RDParams; dt = 0.01, tmax = 5000.0, tol = 1e-9) =
-    evolve!(C, R, rho, p, imex_factors(p, length(C); dt), dt, ceil(Int, tmax/dt), tol)
+The half-planes whose intersection is the set where every mode
+k = 0..κ_max is stable: the wedge g(0) < 0, Q(0) > 0 (`g0_negative`,
+`Q0_positive`) and g(-k^2) < 0, Q(-k^2) > 0 for k = κ_min..κ_max
+(`g_negative`, `Q_positive`).
+"""
+function stable_halfplanes()
+    halfplanes = [g0_negative, Q0_positive]
+    for k in κ_min:κ_max
+        push!(halfplanes, g_negative(k))
+        push!(halfplanes, Q_positive(k))
+    end
+    return halfplanes
+end
 
 """
-    sweep(k; nstep, N, kick, seed)
+    sweep_range(path; fraction = 0.5, s_limit = 5.0)
 
-Forward then backward quasistatic sweep across T_k.  Returns a vector of
-NamedTuples (dir, s, C2, C3, growth_k, a_k, nd, share, resid, t).
+The range s_min <= s <= s_max of a sweep along `path` (from
+`onset_paths`).
+
+  - s_max = s_limit: going along `normal` (s > 0), the path crosses the
+    onset line of mode k into the region k..k and keeps going, through
+    whatever regions lie beyond it, for the full distance s_limit.
+  - s_min: going against `normal` (s < 0), every mode stays stable until
+    the path reaches one of the lines of `stable_halfplanes`.  The sweep
+    stops `fraction` of the way there (half by default), well short of
+    the next instability, and at most `s_limit` from the onset line.
+
+Returns a named tuple (s_min, s_max).
 """
-function sweep(k; t = 0.5, nstep = 70, N = 257, kick = 1e-6, seed = 1, s_min = -1.0, frac_hi = 0.85)
-    foot, nhat = onset_path(k; t)
-    s_lo, s_hi = path_extent(k, foot, nhat)
-    ss = collect(range(max(s_min, s_lo), frac_hi * s_hi; length = nstep))
-    x = range(0, L_DOM; length = N)
+function sweep_range(path; fraction = 0.5, s_limit = 5.0)
+    # stable side: the lines where some mode becomes unstable
+    to_instability = distance_to_boundary(path.foot, -path.normal, stable_halfplanes())
+
+    s_min = -min(fraction * to_instability, s_limit)
+    s_max = s_limit
+    return (s_min = s_min, s_max = s_max)
+end
+
+## -------------------------- size of a step --------------------------
+# u* = (1, 1, 1) at every s, by the choice of rates in `lift`
+const u_star = [1.0, 1.0, 1.0]
+
+"""
+    step_amplitude(result, dominant, oscillating; window = 0.5)
+
+The size of the outcome of one step of a sweep, `result` being in the form
+of a result from `simulate_regions`, and `dominant` and `oscillating` its
+`dominant_mode` and `oscillating_mode`:
+
+  - steady state   A_k of the final state (`mode_amplitude`), with k the
+                   dominant mode; for k = 0 this is |mean - u*|
+  - oscillating    the largest A_k(t) over the last `window` fraction of
+                   the run (the window of `is_oscillating`), with k the
+                   oscillating mode from `largest_mode_time_series`
+  - neither        the largest A_k of the final state over k = 0..2 κ_max
+"""
+function step_amplitude(result, dominant, oscillating; window = 0.5)
+    if dominant !== nothing
+        return mode_amplitude(result.u_final, dominant.k, result.u_star)
+    elseif oscillating !== nothing
+        series = largest_mode_time_series(result)
+        t_start = series.times[end] - window * (series.times[end] - series.times[1])
+        A_k = [sqrt(series.C[n]^2 + series.R[n]^2 + series.rho[n]^2)
+               for n in eachindex(series.times) if series.times[n] >= t_start]
+        return maximum(A_k)
+    else
+        return maximum(mode_amplitude(result.u_final, k, result.u_star) for k in 0:2 * κ_max)
+    end
+end
+
+## -------------------------- the sweep -------------------------------
+"""
+    sweep(path; n_steps = 20, N = 257, kick = 1e-4, seed = 1)
+
+Forward then backward sweep along `path` (from `onset_paths`, of either
+kind) over `n_steps` equally spaced values of s from `sweep_range`.
+
+The first step starts from u* = (1, 1, 1).  Every later step starts from
+the final state of the step before, with independent relative noise of
+size `kick` at every point, u_i(x) (1 + kick * xi), as in
+`noisy_initial_value`.  At each s the rates are lifted (`lift`, so u* stays
+at (1, 1, 1)) and the PDE is integrated with `simulate`.
+
+Each step is classified with the functions used for the atlas:
+`dominant_mode` if the run reached a steady state, and `oscillating_mode`
+if it did not settle.
+
+Returns a vector with one named tuple per step:
+    direction    :forward (s increasing) or :backward (s decreasing)
+    s            signed distance from the onset line of mode k
+    C_2, C_3     the point foot + s * normal
+    status       how the integration ended (see `simulate`)
+    dominant     `dominant_mode`: (k, runner_up, uniform), or `nothing` if no steady state
+    oscillating  `oscillating_mode`: the oscillating mode, or `nothing`
+    amplitude    the size of the outcome (`step_amplitude`)
+    u_final      the final state, an N x 3 matrix with columns C, R, rho
+"""
+function sweep(path; n_steps = 20, N = 257, kick = 1e-4, seed = 1)
     rng = Xoshiro(seed)
-    C = ones(N);  R = ones(N);  rho = ones(N)
-    out = []
-    for (dir, path) in ((:forward, ss), (:backward, reverse(ss)))
-        for s in path
-            q = foot .+ s .* nhat
-            p = lift(q...)
-            C .+= kick .* randn(rng, N);  R .+= kick .* randn(rng, N);  rho .+= kick .* randn(rng, N)
-            # A kick of 1e-6 growing at rate lam keeps |du/dt| below tol for a long time,
-            # so run at least 12/|lam| (growth by e^12) before the tolerance may stop it.
-            d = dispersion(p; nmax = 12, ustar = [1.0, 1.0, 1.0])
-            lam = d.growth[k + 1]
-            tmin = min(12 / max(abs(lam), 1e-4), 40000.0)
-            t1, _ = relax!(C, R, rho, p; tmax = tmin, tol = 0.0)
-            t2, resid = relax!(C, R, rho, p; tmax = 40000.0)
-            t = t1 + t2
-            a = cosine_amps(C, x; nmax = 12)
-            amp = maximum(maximum(u) - minimum(u) for u in (C, R, rho))
-            state = amp > 1e-4 ? :pattern : abs(sum(C)/N - 1) < 1e-3 ? :ustar : :other_uniform
-            nd = state === :pattern ? argmax(abs.(a)) : 0
-            push!(out, (; k, dir, s, C2 = q[1], C3 = q[2], growth_k = lam, a_k = a[k], nd, state,
-                          meanC = sum(C)/N, meanrho = sum(rho)/N,
-                          share = nd == 0 ? NaN : a[nd]^2 / sum(abs2, a), resid, t,
-                          C = copy(C), R = copy(R), rho = copy(rho)))
+    s_min, s_max = sweep_range(path)
+    s_values = range(s_min, s_max; length = n_steps)
+
+    u     = repeat(u_star', N)     # every grid point at u*: an N x 3 matrix
+    steps = []
+    for (direction, s_path) in ((:forward, s_values), (:backward, reverse(s_values)))
+        for s in s_path
+            C_2, C_3 = path.foot + s * path.normal
+            p        = lift(C_2, C_3)
+
+            # previous final state, with relative noise
+            u_init = u .* (1 .+ kick .* randn(rng, N, 3))
+            run    = simulate(u_init, p)
+
+            # in the form of a result from `simulate_regions`, for `dominant_mode`
+            # and `oscillating_mode`
+            result = (status = run.status, times = run.times, snapshots = run.snapshots,
+                      u_final = run.snapshots[end], u_star = u_star)
+
+            dominant    = dominant_mode(result)
+            oscillating = oscillating_mode(result)
+
+            push!(steps, (direction = direction, s = s, C_2 = C_2, C_3 = C_3,
+                          status = result.status,
+                          dominant = dominant, oscillating = oscillating,
+                          amplitude = step_amplitude(result, dominant, oscillating),
+                          u_final = result.u_final))
+
+            u = result.u_final
         end
     end
-    return out, (; foot, nhat, s_lo, s_hi)
-end
-
-# =====================================================================
-#  Output
-# =====================================================================
-function write_sweep_csv(all)
-    mkpath(SWEEP_DIR)
-    open(joinpath(SWEEP_DIR, "sweeps.csv"), "w") do io
-        println(io, "k,dir,s,C2,C3,growth_k,a_k,state,dominant_mode,share,meanC,meanrho,resid,t")
-        for r in all
-            @printf(io, "%d,%s,%.6g,%.8g,%.8g,%.5g,%.5g,%s,%d,%.4g,%.5g,%.5g,%.3g,%.1f\n",
-                    r.k, r.dir, r.s, r.C2, r.C3, r.growth_k, r.a_k, r.state, r.nd, r.share,
-                    r.meanC, r.meanrho, r.resid, r.t)
-        end
-    end
-end
-
-stateclass(r) = r.state === :ustar ? -1 : r.nd                # -1 u*, 0 other uniform, n pattern mode
-statelabel(r) = r.state === :ustar ? "u*" : r.state === :other_uniform ? "other uniform" : "mode $(r.nd)"
-
-ampC(r) = maximum(r.C) - minimum(r.C)
-
-"Pattern amplitude (max - min of Cdc42) along each sweep, forward filled / backward open, coloured by state."
-function plot_sweeps(results)
-    mkpath(SWEEP_DIR)
-    panels = []
-    for (rows, info) in results
-        k = rows[1].k
-        fw = filter(r -> r.dir === :forward, rows);  bw = filter(r -> r.dir === :backward, rows)
-        pa = plot(; xlabel = "s  (signed distance past T_$k in (C₂,C₃))", ylabel = "max C − min C",
-                  title = "sweep across T_$k  (only mode $k linearly unstable for s > 0):  forward ●  backward ○",
-                  titlefontsize = 9, legend = :topleft)
-        vline!(pa, [0.0]; color = :black, ls = :dash, label = "linear onset (T_$k)")
-        plot!(pa, [r.s for r in fw], ampC.(fw); color = :gray50, lw = 1, label = "")
-        plot!(pa, [r.s for r in bw], ampC.(bw); color = :gray50, lw = 1, ls = :dot, label = "")
-        for cls in sort(unique(stateclass(r) for r in rows))
-            f_ = filter(r -> stateclass(r) == cls, fw);  b_ = filter(r -> stateclass(r) == cls, bw)
-            col = cls == -1 ? :black : modecol(cls)
-            lab = cls == -1 ? "u* (uniform)" : cls == 0 ? "other uniform state (Rho-high)" : "mode $cls pattern"
-            scatter!(pa, [r.s for r in f_], ampC.(f_); color = col, ms = 4, msw = 0, label = lab)
-            scatter!(pa, [r.s for r in b_], ampC.(b_); color = :white, msc = col, ms = 5, msw = 1.2, label = "")
-        end
-        push!(panels, pa)
-    end
-    plt = plot(panels...; layout = (length(results), 1), size = (900, 300 * length(results)), left_margin = 4Plots.mm)
-    savefig(plt, joinpath(SWEEP_DIR, "onset_sweeps.png"))
-    plt
-end
-
-"Profiles per sweep: first state past onset (forward), end of forward sweep, last pattern on the way back."
-function plot_sweep_profiles(results)
-    panels = []
-    for (rows, info) in results
-        fw = filter(r -> r.dir === :forward, rows);  bw = filter(r -> r.dir === :backward, rows)
-        i_on = something(findfirst(r -> r.state !== :ustar, fw), length(fw))
-        i_bk = something(findlast(r -> r.state === :pattern, bw), 1)
-        for (r, what) in ((fw[i_on], "forward, first past onset"), (fw[end], "forward, end"), (bw[i_bk], "backward, last pattern"))
-            x = range(0, L_DOM; length = length(r.C))
-            plt = plot(x, r.C; color = CCOL, lw = 2, label = "Cdc42", legend = isempty(panels) ? :topright : false,
-                       title = @sprintf("k = %d, %s: s = %.3g → %s", r.k, what, r.s,
-                                        r.state === :pattern ? "mode $(r.nd)" : r.state === :ustar ? "u*" : "other uniform"),
-                       titlefontsize = 8, xlims = (0, π), xticks = ([0, π/2, π], ["0", "π/2", "π"]))
-            plot!(plt, x, r.R; color = RCOL, lw = 2, label = "Rac")
-            plot!(plt, x, r.rho; color = RHOCOL, lw = 2, label = "Rho")
-            push!(panels, plt)
-        end
-    end
-    plt = plot(panels...; layout = (length(results), 3), size = (1200, 260 * length(results)))
-    savefig(plt, joinpath(SWEEP_DIR, "onset_profiles.png"))
-    plt
-end
-
-# =====================================================================
-#  Hopf crossing of the half-plane boundary
-#
-#  W_0 :  C3 = a C2 + b,  a = -(f_CC + f_rhorho),  b = (f_CC+f_RR)(f_CC+f_rhorho)(f_RR+f_rhorho)
-#  is the Routh-Hurwitz condition a1 a2 = a3 for J itself.  On it J has
-#  eigenvalues +-i omega, omega = sqrt(a2); outside the half-plane the uniform
-#  mode k = 0 is an unstable complex pair, so uniform oscillations should
-#  start with period near 2 pi / omega.  For C2 below ~34 (canonical set)
-#  every k >= 1 mode stays stable on both sides, so the crossing is a pure
-#  k = 0 Hopf.  Oscillations never reach a steady state, so each step
-#  integrates a settling time and then records the spatial means over ~12
-#  periods.
-# =====================================================================
-# The default IMEX Euler step treats the reaction explicitly: for eigenvalues +-i omega it
-# amplifies by |1 + i omega dt| > 1, an artificial growth rate ~ omega^2 dt / 2 (~0.01 here)
-# that moves the Hopf point.  Steady states and real eigenvalues are unaffected, but the
-# Hopf sweep needs the reaction stepped accurately, so it uses RK4 for the reaction
-# followed by an implicit diffusion step (Lie splitting; exact to RK4 order for uniform states).
-function react!(dC, dR, drho, C, R, rho, p::RDParams)
-    @inbounds for i in eachindex(C)
-        dC[i]   = p.bC + p.aC * hillI(rho[i], p.KC, p.m) - p.gC * C[i]
-        dR[i]   = p.bR + p.aR * hillA(C[i], p.KR, p.m) - p.gR * R[i]
-        drho[i] = p.brho + p.arho1 * hillI(C[i], p.Krho1, p.m) + p.arho2 * hillA(R[i], p.Krho2, p.m) - p.grho * rho[i]
-    end
-end
-
-"`nsteps` steps of RK4 reaction + implicit diffusion, in place."
-function evolve_rk4!(C, R, rho, p::RDParams, facs, dt, nsteps)
-    N = length(C)
-    k = [zeros(N) for _ in 1:12];  tC = zeros(N);  tR = zeros(N);  trho = zeros(N)
-    for _ in 1:nsteps
-        react!(k[1], k[2], k[3], C, R, rho, p)
-        @. tC = C + dt/2*k[1];  @. tR = R + dt/2*k[2];  @. trho = rho + dt/2*k[3]
-        react!(k[4], k[5], k[6], tC, tR, trho, p)
-        @. tC = C + dt/2*k[4];  @. tR = R + dt/2*k[5];  @. trho = rho + dt/2*k[6]
-        react!(k[7], k[8], k[9], tC, tR, trho, p)
-        @. tC = C + dt*k[7];  @. tR = R + dt*k[8];  @. trho = rho + dt*k[9]
-        react!(k[10], k[11], k[12], tC, tR, trho, p)
-        @. C   += dt/6 * (k[1] + 2k[4] + 2k[7] + k[10])
-        @. R   += dt/6 * (k[2] + 2k[5] + 2k[8] + k[11])
-        @. rho += dt/6 * (k[3] + 2k[6] + 2k[9] + k[12])
-        ldiv!(facs[1], C);  ldiv!(facs[2], R);  ldiv!(facs[3], rho)
-    end
-end
-
-"Foot on W_0 at the given C2, and the unit normal pointing out of the half-plane."
-function hopf_path(C2; f = F_DIAG)
-    a = -(f[1] + f[3]);  b = (f[1] + f[2]) * (f[1] + f[3]) * (f[2] + f[3])
-    return (C2, a*C2 + b), (a, -1.0) ./ hypot(a, 1.0)
-end
-
-"Largest s > 0 on which only k = 0 is unstable, as a complex pair; errors if s < 0 is not stable down to s_min."
-function hopf_extent(foot, nhat; s_min = -0.5, smax = 3.0, ds = 1e-3)
-    for s in range(s_min, -ds; step = ds)
-        u, _ = unstable_modes(lift((foot .+ s .* nhat)...))
-        isempty(u) || error("mode(s) $u unstable at s = $s on the stable side of W_0")
-    end
-    s = ds
-    while s < smax
-        u, d = unstable_modes(lift((foot .+ s .* nhat)...))
-        (u == [0] && d.complex[1]) || break
-        s += ds
-    end
-    return s - ds
-end
-
-"Integrate for time T, sampling the spatial means of C, R, rho and the spatial range of C every dts."
-function record!(C, R, rho, p::RDParams; T, dts, dt = 0.01)
-    N = length(C);  facs = imex_factors(p, N; dt)
-    nsub = max(1, round(Int, dts / dt));  ns = round(Int, T / (nsub * dt))
-    tt = (1:ns) .* (nsub * dt)
-    mC = zeros(ns);  mR = zeros(ns);  mrho = zeros(ns);  spread = zeros(ns)
-    for i in 1:ns
-        evolve_rk4!(C, R, rho, p, facs, dt, nsub)
-        mC[i] = sum(C) / N;  mR[i] = sum(R) / N;  mrho[i] = sum(rho) / N
-        spread[i] = maximum(C) - minimum(C)
-    end
-    return (; tt = collect(tt), mC, mR, mrho, spread)
-end
-
-"Mean period from upward zero crossings of v - mean(v) (linear interpolation); NaN if fewer than 3."
-function period_of(tt, v)
-    w = v .- sum(v) / length(v)
-    ups = [tt[i] - w[i] * (tt[i+1] - tt[i]) / (w[i+1] - w[i]) for i in 1:length(w)-1 if w[i] < 0 <= w[i+1]]
-    length(ups) < 3 ? NaN : (ups[end] - ups[1]) / (length(ups) - 1)
+    return steps
 end
 
 """
-    hopf_sweep(; C2, nstep, s_min, frac_hi, N, kick, seed)
+    all_sweeps(; n_steps = 20)
 
-Forward then backward sweep across W_0 at the given C2.  Each step: settle for
-max(40 periods, 15/|Re lambda_0|) (capped), then record ~12 periods.
+A sweep (`sweep`) along every path from `onset_paths`, steady-state paths
+first, then Hopf paths.  Returns a vector with one named tuple
+(path, steps) per sweep.
 """
-function hopf_sweep(; C2 = 33.0, nstep = 40, s_min = -0.5, frac_hi = 0.85, N = 65, kick = 1e-6, seed = 1)
-    foot, nhat = hopf_path(C2)
-    s_hi = hopf_extent(foot, nhat; s_min)
-    ss = collect(range(s_min, frac_hi * s_hi; length = nstep))
-    rng = Xoshiro(seed)
-    C = ones(N);  R = ones(N);  rho = ones(N)
-    out = []
-    for (dir, path) in ((:forward, ss), (:backward, reverse(ss)))
-        for s in path
-            q = foot .+ s .* nhat
-            p = lift(q...)
-            ev = eigvals(reaction_jac([1.0, 1.0, 1.0], p))
-            i0 = argmax(real.(ev));  lam = real(ev[i0]);  omega = abs(imag(ev[i0]))
-            Tlin = 2π / omega
-            C .+= kick .* randn(rng, N);  R .+= kick .* randn(rng, N);  rho .+= kick .* randn(rng, N)
-            Tset = clamp(15 / max(abs(lam), 1e-4), 40Tlin, 8000.0)
-            evolve_rk4!(C, R, rho, p, imex_factors(p, N; dt = 0.01), 0.01, round(Int, Tset / 0.01))
-            rec = record!(C, R, rho, p; T = 12Tlin, dts = Tlin / 50)
-            amp = (maximum(rec.mC) - minimum(rec.mC)) / 2
-            # a limit cycle keeps its amplitude across the record; a slowly decaying transient does not
-            h = length(rec.mC) ÷ 2
-            amp1 = maximum(rec.mC[1:h]) - minimum(rec.mC[1:h]);  amp2 = maximum(rec.mC[h+1:end]) - minimum(rec.mC[h+1:end])
-            state = amp > 1e-6 && amp2 > 0.98 * amp1 ? :oscillation :
-                    amp > 1e-6 && abs(rec.mC[end] - 1) < 1e-2 ? :ustar :
-                    abs(rec.mC[end] - 1) < 1e-3 ? :ustar : :other_uniform
-            push!(out, (; dir, s, C2 = q[1], C3 = q[2], lam, omega, Tlin, amp,
-                          period = state === :oscillation ? period_of(rec.tt, rec.mC) : NaN,
-                          maxspread = maximum(rec.spread), state, rec))
+function all_sweeps(; n_steps = 20)
+    sweeps = []
+    for kind in (:steady_state, :hopf)
+        for path in onset_paths(kind)
+            push!(sweeps, (path = path, steps = sweep(path; n_steps = n_steps)))
         end
     end
-    return out, (; foot, nhat, s_hi)
+    return sweeps
 end
 
-function write_hopf_csv(rows)
-    mkpath(SWEEP_DIR)
-    open(joinpath(SWEEP_DIR, "hopf_sweep.csv"), "w") do io
-        println(io, "dir,s,C2,C3,re_lambda0,omega0,period_linear,state,amp_meanC,period,max_spatial_range_C")
-        for r in rows
-            @printf(io, "%s,%.6g,%.8g,%.8g,%.5g,%.5g,%.5g,%s,%.5g,%.5g,%.3g\n", r.dir, r.s, r.C2, r.C3,
-                    r.lam, r.omega, r.Tlin, r.state, r.amp, r.period, r.maxspread)
-        end
+## -------------------------- plots -----------------------------------
+"""
+    step_style(step)
+
+Marker shape, colour and legend label of one step of a sweep:
+
+  - circle        steady state, coloured by its dominant mode (black: u*)
+  - square        steady state that is uniform but not u* (black)
+  - star          oscillating, coloured by the oscillating mode
+  - grey cross    neither a steady state nor an oscillation
+"""
+function step_style(step)
+    if step.dominant !== nothing && step.dominant.uniform == :other
+        k, marker, label = 0, :rect, "uniform, not u*"
+    elseif step.dominant !== nothing
+        k      = step.dominant.k
+        marker = :circle
+        label  = (k == 0) ? "u*" : "mode $k"
+    elseif step.oscillating !== nothing
+        k, marker, label = step.oscillating, :star5, "mode $(step.oscillating), oscillating"
+    else
+        k, marker, label = nothing, :xcross, "neither"
     end
+    colour = (k === nothing) ? :grey : (k == 0) ? :black : mode_colour[mod1(k, length(mode_colour))]
+    return (marker = marker, colour = colour, label = label)
 end
 
-"Least-squares amp^2 = c (s - s0) over the first `n` oscillating forward steps."
-function fit_hopf(rows; n = 6)
-    fw = filter(r -> r.dir === :forward && r.state === :oscillation, rows)
-    length(fw) < 3 && return nothing
-    fw = fw[1:min(n, end)]
-    b = [ones(length(fw)) [r.s for r in fw]] \ [r.amp^2 for r in fw]
-    (; c = b[2], s0 = -b[1] / b[2])
+"""
+    plot_sweep(path, steps)
+
+Amplitude (`step_amplitude`) against s for one sweep, with the linear
+onset s = 0 as a dashed line.  Forward steps are small filled markers
+and backward steps larger rings around them, joined by a solid and a
+dotted grey line.  Where the two directions agree, the dot sits inside a
+ring of the same colour; where they differ (hysteresis), the colours or
+heights differ.  Shapes and colours are from `step_style`; a uniform
+state other than u* is plotted at its amplitude A_0 = |mean - u*|.
+"""
+function plot_sweep(path, steps)
+    kind_text = (path.kind == :steady_state) ? "steady-state" : "Hopf"
+    plt = plot(xlabel = "s  (signed distance past the onset of mode $(path.k))",
+               ylabel = "amplitude A_k", legend = :outerright,
+               title = "$kind_text sweep, mode $(path.k):  forward dot, backward ring",
+               titlefontsize = 10)
+    vline!(plt, [0.0]; color = :black, linestyle = :dash, label = "linear onset")
+
+    forward  = filter(step -> step.direction == :forward,  steps)
+    backward = filter(step -> step.direction == :backward, steps)
+    plot!(plt, [step.s for step in forward],  [step.amplitude for step in forward];
+          color = :grey, linestyle = :solid, label = "")
+    plot!(plt, [step.s for step in backward], [step.amplitude for step in backward];
+          color = :grey, linestyle = :dot, label = "")
+
+    # backward steps first, as larger white-filled rings; the forward dots
+    # drawn after them sit on top, so both stay visible
+    for step in vcat(backward, forward)
+        style  = step_style(step)
+        filled = step.direction == :forward
+        scatter!(plt, [step.s], [step.amplitude]; marker = style.marker,
+                 markersize        = filled ? 4 : 9,
+                 markercolor       = filled ? style.colour : :white,
+                 markerstrokecolor = style.colour,
+                 markerstrokewidth = filled ? 0 : 1.5,
+                 label = "")
+    end
+
+    # legend: one entry per outcome, then one per direction
+    for style in unique(step_style.(steps))
+        scatter!(plt, [NaN], [NaN]; marker = style.marker, markercolor = style.colour,
+                 markerstrokewidth = 0, label = style.label)
+    end
+    scatter!(plt, [NaN], [NaN]; marker = :circle, markersize = 4, markercolor = :grey,
+             markerstrokewidth = 0, label = "forward")
+    scatter!(plt, [NaN], [NaN]; marker = :circle, markersize = 9, markercolor = :white,
+             markerstrokecolor = :grey, markerstrokewidth = 1.5, label = "backward")
+    return plt
 end
 
-function plot_hopf(rows, info)
-    fw = filter(r -> r.dir === :forward, rows);  bw = filter(r -> r.dir === :backward, rows)
-    osc(v) = filter(r -> r.state === :oscillation, v)
-    pa = plot(; xlabel = "s  (signed distance past W₀ in (C₂,C₃))", ylabel = "oscillation amplitude of mean C",
-              title = @sprintf("Hopf sweep across the half-plane boundary at C₂ ≈ %.3g:  forward ●  backward ○", info.foot[1]),
-              titlefontsize = 9, legend = :topleft)
-    vline!(pa, [0.0]; color = :black, ls = :dash, label = "linear onset (W₀)")
-    scatter!(pa, [r.s for r in fw], [r.amp for r in fw]; color = :black, ms = 4, msw = 0, label = "forward")
-    scatter!(pa, [r.s for r in bw], [r.amp for r in bw]; color = :white, msc = :black, ms = 5, label = "backward")
-    fit = fit_hopf(rows)
-    if fit !== nothing
-        xs = range(max(fit.s0, 0.0), maximum(r.s for r in rows); length = 100)
-        plot!(pa, xs, sqrt.(max.(fit.c .* (xs .- fit.s0), 0.0)); color = :red,
-              label = @sprintf("√(%.3g (s − %.2g))", fit.c, fit.s0))
-    end
-    pb = plot(; xlabel = "s", ylabel = "period", title = "period: measured vs 2π/ω of the linearisation",
-              titlefontsize = 9, legend = :topright)
-    plot!(pb, [r.s for r in fw], [r.Tlin for r in fw]; color = :gray50, lw = 2, label = "2π/ω (linear, at u*)")
-    scatter!(pb, [r.s for r in osc(fw)], [r.period for r in osc(fw)]; color = :black, ms = 4, msw = 0, label = "measured, forward")
-    scatter!(pb, [r.s for r in osc(bw)], [r.period for r in osc(bw)]; color = :white, msc = :black, ms = 5, label = "measured, backward")
-    vline!(pb, [0.0]; color = :black, ls = :dash, label = "")
-    ofw = osc(fw)
-    picks = isempty(ofw) ? [] : ofw[unique(round.(Int, range(1, length(ofw); length = 3)))]
-    pcs = map(picks) do r
-        t0 = r.rec.tt .- r.rec.tt[1]
-        plt = plot(t0, r.rec.mC; color = CCOL, lw = 2, label = "⟨Cdc42⟩", titlefontsize = 8,
-                   title = @sprintf("s = %.3g:  max spatial range of C = %.1e", r.s, r.maxspread),
-                   xlabel = "t", legend = r === picks[1] ? :topright : false)
-        plot!(plt, t0, r.rec.mR; color = RCOL, lw = 2, label = "⟨Rac⟩")
-        plot!(plt, t0, r.rec.mrho; color = RHOCOL, lw = 2, label = "⟨Rho⟩")
-    end
-    top = plot(pa, pb; layout = (1, 2))
-    plt = isempty(pcs) ? plot(top; size = (1200, 380)) :
-        plot(top, plot(pcs...; layout = (1, length(pcs))); layout = grid(2, 1; heights = [0.55, 0.45]), size = (1200, 700),
-             left_margin = 4Plots.mm, bottom_margin = 3Plots.mm)
-    savefig(plt, joinpath(SWEEP_DIR, "hopf_sweep.png"))
-    plt
-end
+"""
+    plot_sweeps(sweeps)
 
-function report_hopf(rows, info)
-    fw = filter(r -> r.dir === :forward, rows);  bw = filter(r -> r.dir === :backward, rows)
-    @printf("Hopf: foot (C2,C3) = (%.4f, %.4f), normal = (%.3f, %.3f), only k = 0 (complex) unstable up to s = %.3g\n",
-            info.foot..., info.nhat..., info.s_hi)
-    on  = findfirst(r -> r.state === :oscillation, fw)
-    off = findfirst(r -> r.state !== :oscillation, bw)
-    @printf("   forward: oscillation from s = %s;  backward: oscillation lost at s = %s  (step %.3g)\n",
-            on === nothing ? "-" : @sprintf("%.4g", fw[on].s), off === nothing ? "never" : @sprintf("%.4g", bw[off].s),
-            fw[2].s - fw[1].s)
-    @printf("   states forward: %s;  backward: %s\n", join(unique(string(r.state) for r in fw), " → "),
-            join(unique(string(r.state) for r in bw), " → "))
-    fit = fit_hopf(rows)
-    fit === nothing || @printf("   near-onset fit amp² = %.4g (s − %.3g)\n", fit.c, fit.s0)
-    for r in filter(r -> r.state === :oscillation, fw)[1:min(3, end)]
-        @printf("   s = %.3g: amp %.3g, period %.4g (linear 2π/ω = %.4g), max spatial range of C %.1e\n",
-                r.s, r.amp, r.period, r.Tlin, r.maxspread)
-    end
-end
-
-# =====================================================================
-if abspath(PROGRAM_FILE) == @__FILE__
-    ks = [1, 2, 3]
-    results = Vector{Any}(undef, length(ks))
-    @threads for i in eachindex(ks)
-        results[i] = sweep(ks[i])
-    end
-    for (rows, info) in results
-        k = rows[1].k
-        @printf("k = %d: foot (C2,C3) = (%.4f, %.4f), normal = (%.3f, %.3f), stable down to s = %.3g, only mode %d up to s = %.3g\n",
-                k, info.foot..., info.nhat..., info.s_lo, k, info.s_hi)
-        fw = filter(r -> r.dir === :forward, rows);  bw = filter(r -> r.dir === :backward, rows)
-        on  = findfirst(r -> r.state !== :ustar, fw)
-        off = findfirst(r -> r.state === :ustar, bw)
-        ds = fw[2].s - fw[1].s
-        @printf("   forward: leaves u* at s = %s;  backward: back on u* at s = %s  (step %.3g)\n",
-                on === nothing ? "-" : @sprintf("%.4g", fw[on].s),
-                off === nothing ? "never (down to s_min)" : @sprintf("%.4g", bw[off].s), ds)
-        @printf("   forward states: %s\n", join(unique(statelabel(r) for r in fw), " → "))
-        @printf("   backward states: %s\n", join(unique(statelabel(r) for r in bw), " → "))
-        i_on = findfirst(r -> r.state !== :ustar, fw)
-        i_on === nothing || @printf("   amplitude (max-min C) at first step past onset: %.3g;  forward end: %.3g\n",
-                                    ampC(fw[i_on]), ampC(fw[end]))
-        nslow = count(r -> r.resid > 1e-7, rows)
-        nslow > 0 && @printf("   %d steps not fully relaxed (resid > 1e-7)\n", nslow)
-    end
-    write_sweep_csv(vcat(first.(results)...))
-    plot_sweeps(results)
-    plot_sweep_profiles(results)
-
-    hrows, hinfo = hopf_sweep()
-    report_hopf(hrows, hinfo)
-    write_hopf_csv(hrows)
-    plot_hopf(hrows, hinfo)
-    println("figures and CSV in ", SWEEP_DIR)
+One panel per sweep from `all_sweeps` (`plot_sweep`), stacked.
+"""
+function plot_sweeps(sweeps)
+    panels = [plot_sweep(sweep.path, sweep.steps) for sweep in sweeps]
+    return plot(panels...; layout = (length(panels), 1), size = (900, 300 * length(panels)),
+                left_margin = 5Plots.mm)
 end

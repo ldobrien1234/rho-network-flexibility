@@ -1,179 +1,86 @@
 # Flexibility vs. inflexibility of patterning in the Cdc42–Rac–Rho network
 
-A standard three-node reaction–diffusion model is built. We simulate theoretical predictions of pattern formation, which are based on a model-independent and network based approach.
-
-
-Julia 1.10+ (tested on 1.12).  Dependencies: `Plots`, `ForwardDiff` (both in the
-default environment here).  Run:
+A three-node reaction–diffusion model of Cdc42, Rac and Rho on `x ∈ [0, π]` with
+no-flux boundaries.  The theory partitions cycle space `(C₂, C₃)`,
 
 ```
-julia -t auto cycle_atlas.jl        # attractor atlas, output/atlas/
-julia -t 3 onset_sweeps.jl          # onset and Hopf sweeps, output/sweeps/
+C₂ = f_Cρ f_ρC          (Cdc42 ↔ Rho 2-cycle)
+C₃ = f_RC f_ρR f_Cρ     (Cdc42 → Rac → Rho ⊣ Cdc42 3-cycle)
 ```
 
-`plot_parameter_region.m` (MATLAB) draws the theorem regions in `(C2, C3)`;
-edit the parameter block at the top and run it.
+into regions where a given band of modes `k₁..k₂` is unstable: through a real
+eigenvalue (steady-state regions), a complex pair (Hopf regions), or both
+(mixed regions).  The code checks the linear predictions and then asks what the
+nonlinear PDE actually does.
 
----
+## Running
 
-## The model  (`cdc42_rac_rho.jl`)
-
-`u = (C, R, ρ)` = active Cdc42, Rac, Rho on `x ∈ [0, π]`, no-flux:
-
-```
-∂_t u = D ∂_xx u + F(u)
-
-f_C = b_C   + a_C   · hillI(ρ, K_C ,m)                              − γ_C  C
-f_R = b_R   + a_R   · hillA(C, K_R ,m)                              − γ_R  R
-f_ρ = b_ρ   + a_ρ1  · hillI(C, K_ρ1,m) + s · a_ρ2 · hillX(R,K_ρ2,m) − γ_ρ  ρ
-```
-
-`hillA` / `hillI` are increasing / decreasing Hill functions.  Each node has
-linear turnover (`f_ii = −γ_i < 0`) and additive Hill regulation — the minimal
-smooth realisation consistent with the interaction graph.  The interaction signs
-are exactly those of the text:
-
-| edge | sign | mechanism |
-|---|---|---|
-| Cdc42 → Rac | `f_RC > 0` | Cdc42 activates Rac |
-| Rho ⊣ Cdc42, Cdc42 ⊣ Rho | `f_Cρ, f_ρC < 0` | mutual inhibition |
-| **Rac → Rho** | **`f_ρR` : sign is the control parameter** | see below |
-
-**Regime P** (`hillX = hillA`, `f_ρR > 0`): Rac *activates* Rho — Rac recruits
-Arhgef11/Arhgef12 (Lbc-type GEFs) as effectors (Marston et al., *Nat Commun*
-2023).
-
-**Regime S** (`hillX = hillI`, `f_ρR < 0`): Rac *inhibits* Rho — Rac → Pak1/Pak4
-phosphorylates and inactivates RhoA GEFs p115-RhoGEF / GEF-H1 / PDZ-RhoGEF
-(Rosenfeldt et al. 2006; Guilluy et al. 2011).
-
-Dispersion: admissible modes are `cos(n x)`, `n = 0,1,2,…` (`B = −n²`), and the
-growth rate of mode `n` is `maxRe eig(J − n² D)` with `J = DF(u*)`.
-
-## Theorem regions in cycle space
-
-The theorems are stated in the cycle quantities `C2 = f_Cρ f_ρC` and
-`C3 = f_RC f_ρR f_Cρ`, with the diagonal `f_ii` and diffusivities `d_i > 0` held
-fixed.  The operator is `J − k² D`, so mode `k` corresponds to `Λ = −k²`.
-
-### `plot_parameter_region.m`
-
-For a target window of unstable wavenumbers `k = κ1..κ2` (and every sub-window),
-draws the Theorem A region in `(C2, C3)`.  The variables are
+Julia 1.10+ (tested on 1.12).  Packages: `NonlinearSolve`, `DifferentialEquations`,
+`LazySets`, `Plots`, `ForwardDiff`.
 
 ```
-φ_i = f_ii / d_i,    S = −Σ φ_i,    ξ2 = Σ_{i<j} φ_i φ_j,    ξ3 = Π φ_i
+julia -t auto check_regions.jl
 ```
 
-(`f_ii` may be any real number; `f_ii > 0` lets `S < 0`, which reaches the empty,
-triangle, first quadrilateral and pentagon rows of the geometry table).  Each polygon vertex is
-
-```
-C2 = d_C d_ρ (ξ2 − x y − (x + y) z),     z = S − x − y
-C3 = d_C d_R d_ρ (φ_R C2/(d_C d_ρ) − x y z − ξ3)
-```
-
-The `−x y` term is intended, and the polygon varies continuously with `S` across
-the rows of the table.  Theorem A regions are also intersected with the half-plane
-
-```
-C3 > −(f_CC + f_ρρ) C2 + (f_CC + f_RR)(f_CC + f_ρρ)(f_RR + f_ρρ)
-```
-
-and, when all `f_ii < 0`, the window `κ1..κ2` is guaranteed only on
-**polygon ∩ half-plane**, not on the polygon alone.  With some `f_ii > 0`, it also
-needs `tr L(0) < 0` and `Q > 0` at every mode outside the window.  Its boundary `W₀` is the Routh–Hurwitz condition for `J`
-itself; outside it the uniform mode `k = 0` goes unstable as a complex pair.
-Theorem B (`θ_ij = (f_ii + f_jj)/(d_i + d_j)`) uses the same table with its own
-vertices.  It requires `g(−k²) < 0` at every mode, and its set is empty when all
-`f_ii < 0`, or more generally when `e2 = f_CC f_RR + f_CC f_ρρ + f_RR f_ρρ ≥ 0`.  It
-always lies in `C2 < e2 < 0`, so it is out of reach under mutual inhibition (`C2 > 0`).
-
-The map in Figure 2 assumes that the zero mode is stable: `tr L(0) < 0`, `g(0) < 0` and
-`Q(0) > 0`.  The trace is then negative at every mode.
-
-Figure 1 shows one Theorem A subplot per window, with the line
-`L : C3 = d_R φ_R C2 − d_C d_R d_ρ ξ3`, which every region lies on or below.  Figure 2 has
-two panels.  The left panel shows the steady-state (Theorem A) and Hopf (Theorem B) polygons
-together, and the wedge.  The right panel maps cycle space with a stable zero mode: every
-window that can occur (it does not depend on `κ1`, `κ2`), the number of unstable eigenvalues in
-each region, and which bifurcation happens on each edge of the stable region.
-
-### `cycle_atlas.jl` — what the nonlinear system does inside each region
-
-Uses the same fixed diagonal as the baseline set in the MATLAB script,
-`f = (−5, −1, −5)`, `d = (0.05, 0.5, 0.05)`, on `x ∈ [0, π]`, for every window
-with `κ2 ≤ 4`.  It works in four steps:
-
-1. Builds each region as polygon ∩ half-plane (clipped to `C2 ≥ 0`, `C3 ≤ 0`).
-2. Samples 30 points per region, starting with the centroid.
-3. Lifts each point to sign-legal Hill kinetics whose Jacobian at
-   `u* = (1,1,1)` has exactly that `(C2, C3)` (`lift`).
-4. Checks that the unstable modes of `J − k² D` are exactly `κ1..κ2`.  It then
-   integrates the PDE from three random-noise ICs and from one `cos(k x)`-seeded
-   IC per mode in the window, and classifies each final state as mode-`n`
-   pattern, `u*`, another uniform state, or unconverged.
-
-In the current output, the linear window matched at all 210 points.  The
-single-mode windows `1..1` and `2..2` always reach one class of state.  Wide
-windows are multistable: more than one class of state is reached at 26/30 points
-of `1..2` and `1..3` and at 30/30 points of `1..4`.  So which pattern appears
-depends on the initial condition, not only on the fastest linear mode.
-
-| output | contents |
-|---|---|
-| `atlas_points.csv` | one row per point: window, `(C2, C3)`, `linear_ok`, fastest mode `n*`, modes reached from noise / from all ICs, number of distinct states |
-| `atlas_runs.csv` | one row per simulation: IC, final class, dominant mode and its share, peak count, amplitude, correlations, residual |
-| `atlas_linear.png` | sampled points coloured by linear fastest mode `n*` |
-| `atlas_realised.png` | same points coloured by the majority mode reached from noise (◆ = more than one class reached) |
-| `atlas_window_bars.png` | per window, fraction of runs ending in each mode (noise ICs vs cosine-seeded ICs) |
-| `atlas_examples.png` | final `C, R, ρ` profiles at each window's centroid, one panel per distinct state |
-
-### `onset_sweeps.jl` — crossing the boundaries slowly
-
-**Turing onset.**  For `k = 1, 2, 3` the `k..k` region has an edge on the neutral
-line of mode `k`,
-
-```
-T_k :  g_k(C2, C3) = Π_i (f_ii − d_i k²) − C2 (f_RR − d_R k²) + C3 = 0
-```
-
-The path starts at the midpoint of that edge and runs along its unit normal, so
-`s` is the signed distance past onset: `s < 0` is stable, and for `s > 0` only
-mode `k` is unstable.  The parameters are stepped forward and then backward.  At
-each step the kinetics are re-lifted, and the previous profile plus a `10⁻⁶` kick
-is relaxed to steady state.  A smooth (supercritical) onset grows like `√s` and
-retraces itself.  A sudden (subcritical) onset jumps to finite amplitude and
-persists below `s = 0` on the way back.
-
-In the current output, all three crossings show hysteresis.  The pattern (or
-the state it leads to) survives on the way back to `s ≈ −0.08` for `k = 1`,
-`−0.23` for `k = 2` and `−0.49` for `k = 3`, against steps of about `0.02`.
-Two other results:
-* For `k = 1`, the mode-1 pattern appears just past onset, but further out it
-  gives way to a uniform Rho-high state.
-* For `k = 3`, the state reached is a **mode-2** pattern, even though only mode 3
-  is linearly unstable.
-
-**Hopf crossing.**  The second sweep crosses the half-plane boundary `W₀` at
-`C2 ≈ 33`.  Outside the half-plane the network oscillates in time while staying
-spatially uniform.  In the current output, the oscillation starts at the first
-step past `W₀` and its amplitude grows like `√s` (fitted in the figure).  Its
-period is close to the linear value `2π/ω`.  On the way back the oscillation
-disappears within one step of `W₀`, so the Hopf onset looks supercritical.
-
-| output | contents |
-|---|---|
-| `sweeps.csv` | every step of the three Turing sweeps: `s`, `(C2, C3)`, growth of mode `k`, state, dominant mode, means, residual |
-| `onset_sweeps.png` | pattern amplitude vs `s`, forward ● / backward ○, coloured by state |
-| `onset_profiles.png` | profiles at first step past onset, end of the forward sweep, and last pattern on the way back |
-| `hopf_sweep.csv`, `hopf_sweep.png` | Hopf sweep: amplitude and period vs `s`, with time series of the spatial means |
+Figures are saved in `output/<set_name>/`, next to the script.
 
 ## Files
 
 | file | contents |
 |---|---|
-| `cdc42_rac_rho.jl` | model, Jacobian, homogeneous solver, linear dispersion, IMEX PDE solver |
-| `cycle_atlas.jl` | Theorem A regions (polygon ∩ half-plane), `lift` from `(C2, C3)` to Hill kinetics, attractor atlas |
-| `onset_sweeps.jl` | parameter sweeps across `T_k` (Turing) and `W₀` (Hopf); includes `cycle_atlas.jl` |
-| `plot_parameter_region.m` | MATLAB plots of the Theorem A and B regions and their half-planes |
+| `cdc42_rac_rho.jl` | the model: Hill kinetics with bounded autocatalysis, diffusion coefficients `d`, the PDE solver |
+| `cycle_atlas.jl` | the diagonal `f_ii`, the regions in `(C₂, C₃)`, `lift` from `(C₂, C₃)` to model rates, the checks at `u*`, the PDE runs and their plots |
+| `onset_sweeps.jl` | slow forward/backward sweeps across the onset line of each mode; includes `cycle_atlas.jl` |
+| `check_regions.jl` | the runs for the paper; includes `onset_sweeps.jl` |
+
+## Parameter sets
+
+Two sets are used.  Set `d` in `cdc42_rac_rho.jl`, `f` in `cycle_atlas.jl`, and
+`set_name` in `check_regions.jl` to match.  Write `f` as floats (`-5.0`, not
+`-5`).  Both use Hill order `n_hill = 3`.
+
+| `set_name` | `d = (d_C, d_R, d_ρ)` | `f = (f_CC, f_RR, f_ρρ)` | regions |
+|---|---|---|---|
+| `steady_state` | `(0.05, 0.5, 0.05)` | `(−5.0, −1.0, −5.0)` | 7 steady-state; no autocatalysis (every `a_ii = 0`) |
+| `Hopf` | `(1.8, 0.1, 0.15)` | `(−4.0, 1.4, 0.5)` | 3 Hopf, 1 steady-state, 4 mixed; with autocatalysis |
+
+**The lift.**  Each point `(C₂, C₃)` is lifted to model rates so that
+`u* = (1, 1, 1)` is a homogeneous steady state with that Jacobian.  `C₂` is
+split evenly between the two edges, `f_Cρ = −√|C₂|` and `f_ρC = C₂ / f_Cρ`, and
+the decay rates are the smallest that keep concentrations positive.  Without
+autocatalysis, steady-state regions need `n_hill ≥ 3`.  With `n_hill = 1` every
+species' decay must outweigh its regulation, so `J − k²D` is diagonally dominant
+and no mode can go unstable (Gershgorin).
+
+## What `check_regions.jl` does
+
+1. **Linear theory** (`regions.png`).  Plots the regions, then samples 20 points
+   per region and checks that the unstable modes at `u*` are exactly the ones
+   the theorem predicts, for `k = 0..12`.
+2. **PDE runs** (`dominant_modes.png`, `patterns.png`, `kymographs.png`).  From
+   `u*` plus noise at 20 points per region, plots the dominant mode of the final
+   state, an example profile for each steady pattern, and an example kymograph
+   for each oscillating mode.
+3. **Onset sweeps** (`onset_sweeps.png`).  Crosses the onset line of each mode
+   slowly, forward then backward, starting from `u*` on the stable side.  Forward
+   steps are dots, backward steps are rings, so hysteresis shows as a dot and a
+   ring that disagree.
+
+## Current results
+
+**`steady_state`**
+* The unstable modes at `u*` match the theorem at all 140 points.
+* Mode 2 wins in most bands.  Modes 1 and 3 appear near the edges of the region,
+  and a few runs reach a uniform state other than `u*`.
+* The mode-3 sweep retraces itself.  The mode-2 sweep jumps to another uniform
+  state past `g(0) = 0`, and that state persists on the way back to `s ≈ 0.8`.
+
+**`Hopf`**
+* The unstable modes at `u*` match the theorem at all 160 points.
+* Hopf region `1..1` oscillates at mode 1, and the narrow part of `1..2` and
+  `2..2` at mode 2.  Much of the rest goes to a uniform state far from `u*`.
+* In the sweeps, that distant uniform state takes over just past onset and
+  persists across the whole backward sweep.
+* The mode-3 kymograph row comes from a slowly drifting run, not a true
+  oscillation.  Oscillations are detected from snapshots 5 time units apart,
+  coarser than the periods of about 4–11.
