@@ -830,28 +830,60 @@ function upward_crossings(times, values)
 end
 
 """
-    is_oscillating(series; window = 0.5, min_periods = 3, spread = 0.1, tol = 1e-4)
+    oscillation_period(series; window = 0.5, min_periods = 3, spread = 0.1, tol = 1e-4)
 
-Whether the time series of a mode from `largest_mode_time_series` has a
-regular period.  Only the last `window` fraction of the run is used, so
-that the early transient is left out.
+The period of the time series of a mode from `largest_mode_time_series`,
+if it has a regular period, or `nothing` if not.  Only the last `window`
+fraction of the run is used, so that the early transient is left out.
 
 The species used is the one whose coefficient a_k(t) varies most in the
 window (largest max - min).  Its mean over the window is subtracted, and
 the times at which it crosses that mean upwards (`upward_crossings`) are
-the starts of successive periods.  The series is oscillating if
+the starts of successive periods.  The series has a regular period if
 
   - it varies by more than `tol` (max - min), so it is not at rest,
   - there are at least `min_periods` periods in the window, and
   - the periods are regular: their standard deviation is at most
-    `spread` times their mean.
+    `spread` times their mean,
 
-A damped oscillation also has a regular period, so this does not tell a
-limit cycle from a slowly settling oscillation.  With snapshots every
-`save_every` time units, periods shorter than about 2 * save_every
-cannot be resolved.
+and the period returned is then the mean of the periods.
+
+Known ways it can be wrong (with `simulate`'s defaults t_max = 2000,
+save_every = 5, the window is the last 1000 time units, 200 snapshots):
+
+False positives (says oscillating when there is no limit cycle)
+  - Damped oscillation: a slowly settling oscillation also has a regular
+    period, so this does not tell it from a limit cycle.
+  - Aliasing: a period shorter than about 2 * save_every = 10 is not
+    resolved, and is seen as a slower alias.  An alias can still be
+    regular, so the answer may be right for the wrong reason.  The Hopf
+    periods (about 4 to 11) are at or below this limit.
+
+False negatives (says not oscillating when there is a limit cycle)
+  - Long period: fewer than `min_periods` periods fit in the window
+    when the period is more than about window * t_max / min_periods
+    (about 330).
+  - Drift: a slow trend under the oscillation (a transient longer than
+    t_max / 2) moves the series off its window mean, so it crosses the
+    mean irregularly or not at all.
+  - Irregular crossings: period doubling, quasi-periodic or chaotic
+    motion, or several crossings of the mean per period (a relaxation
+    oscillation with ripples) all fail the `spread` test.
+  - Wrong mode or species: only the mode with the largest time-averaged
+    amplitude and its most varying species are tested.  A small mode that
+    oscillates under a large steady one is missed.
+  - Uniform oscillation: mode 0 is left out by `largest_mode_time_series`,
+    so an oscillation of the means alone (a k = 0 Hopf) leaves only noise
+    in modes k >= 1, which fails `tol`.
+
+Misleading label: a slow cycle that moves through several modes is
+reported as the single mode with the largest mean amplitude.  The run
+in steady-state region 3..3 at (C_2, C_3) = (-10.43, -13.08) is an
+example.  It swaps the mode-3 pattern with its mirror image (a_3 changes
+sign) every ~120 time units, through a short burst of modes 1 and 2, so
+its period is ~240.  It is reported as "mode 3 oscillating".
 """
-function is_oscillating(series; window = 0.5, min_periods = 3, spread = 0.1, tol = 1e-4)
+function oscillation_period(series; window = 0.5, min_periods = 3, spread = 0.1, tol = 1e-4)
     # the last `window` fraction of the run
     t_start = series.times[end] - window * (series.times[end] - series.times[1])
     in_window = series.times .>= t_start
@@ -862,17 +894,27 @@ function is_oscillating(series; window = 0.5, min_periods = 3, spread = 0.1, tol
     ranges     = [maximum(v) - minimum(v) for v in candidates]
     values     = candidates[argmax(ranges)]
 
-    maximum(ranges) > tol || return false
+    maximum(ranges) > tol || return nothing
 
     # successive upward crossings of the mean mark the periods
     crossings = upward_crossings(times, values .- sum(values) / length(values))
     periods   = diff(crossings)
-    length(periods) >= min_periods || return false
+    length(periods) >= min_periods || return nothing
 
     mean_period = sum(periods) / length(periods)
     std_period  = sqrt(sum((periods .- mean_period) .^ 2) / length(periods))
-    return std_period <= spread * mean_period
+    std_period <= spread * mean_period || return nothing
+    return mean_period
 end
+
+"""
+    is_oscillating(series; kwargs...)
+
+Whether the time series of a mode from `largest_mode_time_series` has a
+regular period (`oscillation_period`, which lists the ways this can be
+wrong).  The keyword arguments are those of `oscillation_period`.
+"""
+is_oscillating(series; kwargs...) = oscillation_period(series; kwargs...) !== nothing
 
 """
     dominant_mode(result; k_max = 2 * κ_max, tol = 1e-4, runner_up_ratio = 0.5)
@@ -1214,7 +1256,7 @@ end
 
 ## -------------------------- example oscillations --------------------
 """
-    plot_kymograph(result; t_window = 50.0, save_every = 0.1)
+    plot_kymograph(result; n_periods = 3, t_min = 50.0, save_every = 0.1)
 
 Kymograph of one oscillating run from `simulate_regions`: C, R and rho
 as heatmaps over x (horizontal) and t (vertical), side by side.  The
@@ -1223,11 +1265,18 @@ region and the point (C_2, C_3).
 
 The run's own snapshots are 5 time units apart, too far apart for the
 periods of about 4 to 11 in the Hopf regions.  So the run is continued
-from its final state for `t_window` more time units, with snapshots
-`save_every` apart, and that continuation is plotted; t = 0 is the end
-of the original run.
+from its final state, with snapshots `save_every` apart, and that
+continuation is plotted; t = 0 is the end of the original run.
+
+The continuation lasts `n_periods` times the period measured on the
+original run (`oscillation_period`), and at least `t_min`, so that slow
+cycles show whole periods and fast ones are not cut too short.  (A
+measured period may be an alias of a faster one; see
+`oscillation_period`.)
 """
-function plot_kymograph(result; t_window = 50.0, save_every = 0.1)
+function plot_kymograph(result; n_periods = 3, t_min = 50.0, save_every = 0.1)
+    period   = oscillation_period(largest_mode_time_series(result))
+    t_window = max(t_min, n_periods * period)
     run = simulate(result.u_final, result.p; t_max = t_window, save_every = save_every)
 
     N = size(result.u_final, 1)
@@ -1235,8 +1284,8 @@ function plot_kymograph(result; t_window = 50.0, save_every = 0.1)
     t = run.times
 
     k           = oscillating_mode(result)
-    description = @sprintf("mode %d oscillating, %s region %s, (C₂, C₃) = (%.3g, %.3g)",
-                           k, result.kind, region_label(result), result.C_2, result.C_3)
+    description = @sprintf("mode %d oscillating (period ≈ %.3g), %s region %s, (C₂, C₃) = (%.3g, %.3g)",
+                           k, period, result.kind, region_label(result), result.C_2, result.C_3)
 
     panels = []
     for (column, name) in enumerate(("Cdc42", "Rac", "Rho"))
