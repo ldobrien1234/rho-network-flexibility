@@ -150,3 +150,45 @@ and `|mean − u*|` for a uniform state.
   an oscillation, not proof: a slowly damped oscillation passes too, and
   periods shorter than about 10 time units are not resolved by the snapshots.
   The docstring of `oscillation_period` lists the known cases of failure.
+* **Saved snapshots.**  The solver chooses its own time steps, and `simulate`
+  keeps only snapshots at fixed intervals (`saveat`): every 5 time units by
+  default, plus the time the run stopped.  A full run to `t_max = 2000` is
+  then 401 snapshots of the 257 × 3 solution.  All mode detection above uses
+  these snapshots.
+* **Kymographs** (`plot_kymograph`).  Snapshots 5 time units apart are too
+  coarse to draw oscillations with periods of about 4–11.  The saved snapshots
+  are not interpolated.  Instead the run is continued from its final state
+  with snapshots every 0.1 time units, and that continuation is plotted, with
+  `t = 0` at the end of the original run.
+  * The continuation lasts 3 times the period measured on the original run
+    (`oscillation_period`), and at least 50 time units, so slow cycles show
+    whole periods and fast ones are not cut short.
+  * The measured period comes from the coarse snapshots, so it may be an alias
+    of a faster one.  This only affects the length of the window and the
+    period quoted in the title, not the picture.
+  * `kymographs.png` shows one example per oscillating mode: the first run in
+    which that mode oscillates.
+* **Onset sweeps: the path** (`onset_path`).  The sweep for mode `k` follows a
+  straight line through `(C₂, C₃)`.  It crosses the onset line of mode `k` at
+  the midpoint of the edge that the region `k..k` has on that line, at right
+  angles to the line.  `s` is the signed distance from the line, with mode `k`
+  stable for `s < 0` and unstable for `s > 0`.
+* **Onset sweeps: start and stop** (`sweep_range`).  On the stable side, let
+  `to_instability` be the distance along the path to the nearest line where
+  some mode `k = 0..6` becomes unstable.
+  * Steady-state sweeps start at `s = −min(to_instability / 2, 5)` and run to
+    `s = 5`, on through whatever regions lie beyond the region `k..k`.
+  * Hopf sweeps stop at the far edge of the Hopf region `k..k`, so they stay
+    where only mode `k` oscillates.  Past that edge the path soon crosses
+    `Q(0) = 0` and the run escapes to another uniform state.  They start at
+    `s = −min(s_max, to_instability / 2)`, so the stable side is no longer
+    than the unstable side.
+* **Onset sweeps: step size** (`all_sweeps`).  The steps are equally spaced in
+  `s`: 20 each way for steady-state sweeps and 41 for Hopf sweeps.  The backward sweep revisits the same values of `s` in reverse.
+* **Onset sweeps: perturbation** (`sweep`).  Each step starts from the final
+  state of the step before, with every grid value of every species multiplied
+  by `1 + 1e-4 ξ`, where `ξ` is an independent standard normal.  The first
+  step starts from `u*` with the same noise.  At each step the rates are lifted 
+  again, so `u*` stays at `(1, 1, 1)`, and the run is a full `simulate` to 
+  `t_max = 2000`. The same perturbation applies to the final state in the Hopf
+  sweeps, even though the solution may not be at equilibrium.
