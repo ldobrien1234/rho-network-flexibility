@@ -112,3 +112,41 @@ and `|mean − u*|` for a uniform state.
 * The mode-3 kymograph row comes from a slowly drifting run, not a true
   oscillation.  Oscillations are detected from snapshots 5 time units apart,
   coarser than the periods of about 4–11.
+
+## Implementation notes
+
+* **PDE solver.**  The PDE is solved by the method of lines.  Space is
+  discretised with second-order finite differences on an equally spaced grid,
+  and the resulting ODEs are integrated in time with `FBDF`, an implicit
+  solver from Julia's `DifferentialEquations` (`simulate` in `cdc42_rac_rho.jl`).
+* **Has the run settled?**  Each run stops when the solution stops changing
+  (`|du/dt|` below the tolerance `1e-8`) and is recorded as `:steady_state`.  A
+  run that reaches `t_max = 2000` first is recorded as `:not_settled`.
+* **Mode of a steady pattern** (`dominant_mode`).  The final state is projected
+  onto the cosine modes `cos(kx)`, `k = 0..12`, which are the eigenfunctions of
+  the Laplacian with no-flux boundaries.  Each mode has one coefficient `a_k`
+  per species, and its amplitude `A_k` is the length of the difference between
+  these three coefficients and those of `u*`.  The dominant mode is the `k ≥ 1`
+  with the largest `A_k`.
+  * Since `u*` is uniform, its coefficients are zero for `k ≥ 1`, and the
+    difference only matters for `k = 0`, where `A_0 = |mean − u*|`.
+  * Mode 0 is not ranked with the others, because a pattern nearly always moves
+    the mean too.  It is used only when every `A_k`, `k ≥ 1`, is below `1e-4`:
+    the final state is then uniform, and `A_0` tells `u*` from another uniform
+    state.
+  * A second mode with at least half the largest amplitude is reported as the
+    runner-up.
+* **Mode of an oscillation** (`oscillating_mode`).  For a run that did not
+  settle, every saved snapshot (5 time units apart) is projected onto the same
+  cosine modes, which gives a time series of coefficients for each mode.  The
+  dominant mode is the `k ≥ 1` whose amplitude, averaged over all snapshots, is
+  largest.
+* **Is it a true oscillation?** (`oscillation_period`).  The test uses the
+  dominant mode's coefficient for the species that varies most, over the last
+  half of the run.  The times at which this coefficient crosses its mean
+  upwards mark successive periods.  The run is called oscillating if the
+  coefficient varies by more than `1e-4`, there are at least 3 periods, and
+  their standard deviation is at most 10% of their mean.  This is evidence of
+  an oscillation, not proof: a slowly damped oscillation passes too, and
+  periods shorter than about 10 time units are not resolved by the snapshots.
+  The docstring of `oscillation_period` lists the known cases of failure.
