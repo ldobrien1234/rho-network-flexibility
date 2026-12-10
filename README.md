@@ -63,9 +63,10 @@ and no mode can go unstable (Gershgorin).
    for each oscillating mode.
 3. **Onset sweeps** (`onset_sweeps.png`).  Crosses the onset line of each mode
    slowly, forward then backward, starting from `u*` on the stable side.  Each
-   step starts from the final state of the step before.  Steady-state sweeps
-   run on to `s = 5` past onset; Hopf sweeps stay inside their own Hopf region
-   `k..k` and take finer steps (41 instead of 20).  Forward steps are dots,
+   step starts from the final state of the step before.  Each sweep covers a
+   narrow window around onset (steady state: to `s = 0.5` past onset; Hopf:
+   the inner tenth of their own Hopf region `k..k`), with small steps (81
+   each way).  Forward steps are dots,
    backward steps are rings, so hysteresis shows as a dot and a ring that
    disagree.
 
@@ -94,21 +95,40 @@ and `|mean − u*|` for a uniform state.
 * The unstable modes at `u*` match the theorem at all 140 points.
 * Mode 2 wins in most bands.  Modes 1 and 3 appear near the edges of the region,
   and a few runs reach a uniform state other than `u*`.
-* The mode-3 sweep retraces itself.  The mode-2 sweep jumps to another uniform
-  state past `g(0) = 0`, and that state persists on the way back to `s ≈ 0.8`.
+* Onset sweeps (`zoom = 0.1`, 81 steps, `s` from −0.5 to 0.5).  In every
+  sweep the step at `s = 0.0125` is still growing (`neither`): near onset the
+  growth rate is about proportional to `s`, too slow to settle by `t_max`.
+  * Mode 1: from `s = 0.025` a mode-1 pattern with `A₁ ≈ 0.20`, almost flat
+    up to `s ≈ 0.29` (0.196 to 0.212), not `√s`.  At `s ≈ 0.31` the run falls
+    into a uniform state other than `u*`, which persists on the way back to
+    `s ≈ −0.09`.  The backward sweep never returns to the mode-1 pattern, so
+    it does not show whether that pattern persists below onset.
+  * Mode 2: subcritical.  Jumps to a mode-2 pattern with `A₂ ≈ 0.28` at
+    `s = 0.025`; backward, the pattern persists to `s ≈ −0.24`.
+  * Mode 3: the mode-3 pattern never appears.  Past onset the run goes
+    straight to a mode-2 pattern (`A ≈ 0.39`), which persists on the way back
+    to `s ≈ −0.49`, the last step before the start of the sweep.
 
 **`Hopf`**
 * The unstable modes at `u*` match the theorem at all 160 points.
 * Hopf region `1..1` oscillates at mode 1, and the narrow part of `1..2` and
   `2..2` at mode 2.  Much of the rest goes to a uniform state far from `u*`.
-* Mode-1 sweep: supercritical.  Oscillation starts at the linear onset with
-  amplitude growing roughly like `√s`, and the backward sweep retraces it.
-* Mode-2 sweep: subcritical.  Forward, `u*` holds until `s ≈ 0.03`, then jumps
-  to a large oscillation (`A ≈ 0.29`); backward, that oscillation persists
-  to `s ≈ −0.18`, deep in the region where `u*` is stable.  Past `s ≈ 0.13`
-  the runs are irregular (`neither`).
-* Neither Hopf sweep reaches the distant uniform state.  It is still there
-  (Rac and Rho high), and the steady-state sweep falls into it past `s ≈ 2`.
+* Onset sweeps (`zoom = 0.1`, 81 steps).
+  * Hopf mode 1 (`s` from −0.028 to 0.028): supercritical.  The oscillation
+    grows like `√s` (`A = 0.025` at `s = 0.0069`, `0.048` at `s = 0.026`),
+    and the backward sweep retraces it, back to `u*` by `s ≈ −0.004`.
+  * Hopf mode 2 (`s` from −0.022 to 0.022): subcritical.  Forward, the
+    oscillation is still small at `s = 0.005` (`A ≈ 0.003`, slowly growing),
+    then jumps to `A ≈ 0.29` at `s ≈ 0.007`.  Backward, it persists to the
+    start of the sweep at `s = −0.022`, so the hysteresis extends past the
+    window (in the earlier, wider sweep it persisted to `s ≈ −0.18`).
+  * Steady-state mode 3 (`s` from −0.10 to 0.5): a small mode-3 pattern,
+    `A₃ ≈ 0.055` from `s ≈ 0.03`, nearly flat.  Backward, it decays slowly
+    and is gone by `s ≈ −0.03` (those steps did not settle).  Further on the
+    path becomes irregular, then mode 2 from `s ≈ 0.29`.
+  * On the stable side, many Hopf steps are classed as oscillating with
+    `A ~ 1e-4`.  These are the noise kicks decaying slowly as damped
+    oscillations, not true oscillations.
 * The mode-3 kymograph row comes from a slowly drifting run, not a true
   oscillation.  Oscillations are detected from snapshots 5 time units apart,
   coarser than the periods of about 4–11.
@@ -159,7 +179,6 @@ and `|mean − u*|` for a uniform state.
   coarse to draw oscillations with periods of about 4–11.  The saved snapshots
   are not interpolated.  Instead the run is continued from its final state
   with snapshots every 0.1 time units, and that continuation is plotted, with
-  `t = 0` at the end of the original run.
   * The continuation lasts 3 times the period measured on the original run
     (`oscillation_period`), and at least 50 time units, so slow cycles show
     whole periods and fast ones are not cut short.
@@ -183,8 +202,19 @@ and `|mean − u*|` for a uniform state.
     `Q(0) = 0` and the run escapes to another uniform state.  They start at
     `s = −min(s_max, to_instability / 2)`, so the stable side is no longer
     than the unstable side.
+  * Both ends are then multiplied by `zoom = 0.1`, so every sweep covers a
+    tenth of that range around the onset `s = 0` (steady state: up to
+    `s = 0.5`; Hopf: the inner tenth of the region `k..k`).
 * **Onset sweeps: step size** (`all_sweeps`).  The steps are equally spaced in
-  `s`: 20 each way for steady-state sweeps and 41 for Hopf sweeps.  The backward sweep revisits the same values of `s` in reverse.
+  `s`: 81 each way for every sweep.  With
+  `zoom = 0.1` the steps are 10 times smaller than over the full range, so the
+  parameters change quasistatically.  The backward sweep revisits the same values of `s` in reverse.
+* **Onset sweeps: saved data** (`save_sweeps`, `load_sweeps`).  Every step of
+  every sweep is saved to `output/<set>/onset_sweeps.csv` (s, (C₂, C₃),
+  outcome and amplitude; not the final states).  To restyle the figure
+  without rerunning, pass `load_sweeps(file)` to `plot_sweeps`.  The current
+  files were rebuilt from the run logs: amplitudes have 3 significant
+  figures, and `status` is known only for steps that reached a steady state.
 * **Onset sweeps: perturbation** (`sweep`).  Each step starts from the final
   state of the step before, with every grid value of every species multiplied
   by `1 + 1e-4 ξ`, where `ξ` is an independent standard normal.  The first

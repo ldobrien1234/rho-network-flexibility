@@ -71,7 +71,10 @@ println("(2) PDE runs: $(length(pde_results)) runs, figures saved.")
 
 ## -------------------------- (3) onset sweeps ------------------------
 sweeps = all_sweeps()
+save_sweeps(sweeps, joinpath(output_folder, "onset_sweeps.csv"))
 
+# to change only the look of the figure, without running the sweeps again:
+#   sweeps = load_sweeps(joinpath(output_folder, "onset_sweeps.csv"))
 plt = plot_sweeps(sweeps)
 savefig(plt, joinpath(output_folder, "onset_sweeps.png"))
 

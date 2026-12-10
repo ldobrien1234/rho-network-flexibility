@@ -198,7 +198,7 @@ function stable_halfplanes()
 end
 
 """
-    sweep_range(path; fraction = 0.5, s_limit = 5.0)
+    sweep_range(path; fraction = 0.5, s_limit = 5.0, zoom = 0.1)
 
 The range s_min <= s <= s_max of a sweep along `path` (from
 `onset_paths`).  On the stable side (s < 0), every mode stays stable
@@ -220,9 +220,13 @@ Hopf sweeps:
   - s_min = -s_max, or less if `fraction` of `to_instability` is
     smaller, so the stable side gets as many steps as the unstable side.
 
+Both ends are then multiplied by `zoom`, which narrows the sweep around
+the onset s = 0.  The number of steps (`sweep`) does not change, so the
+steps are `zoom` times smaller and the parameters vary more slowly.
+
 Returns a named tuple (s_min, s_max).
 """
-function sweep_range(path; fraction = 0.5, s_limit = 5.0)
+function sweep_range(path; fraction = 0.5, s_limit = 5.0, zoom = 0.1)
     # stable side: the lines where some mode becomes unstable
     to_instability = distance_to_boundary(path.foot, -path.normal, stable_halfplanes())
 
@@ -235,7 +239,7 @@ function sweep_range(path; fraction = 0.5, s_limit = 5.0)
         s_max = distance_to_boundary(path.foot, path.normal, region_halfplanes)
         s_min = -min(s_max, fraction * to_instability)
     end
-    return (s_min = s_min, s_max = s_max)
+    return (s_min = zoom * s_min, s_max = zoom * s_max)
 end
 
 ## -------------------------- size of a step --------------------------
@@ -272,7 +276,7 @@ end
 
 ## -------------------------- the sweep -------------------------------
 """
-    sweep(path; n_steps = 20, N = 257, kick = 1e-4, seed = 1)
+    sweep(path; n_steps = 81, N = 257, kick = 1e-4, seed = 1)
 
 Forward then backward sweep along `path` (from `onset_paths`, of either
 kind) over `n_steps` equally spaced values of s from `sweep_range`.
@@ -297,7 +301,7 @@ Returns a vector with one named tuple per step:
     amplitude    the size of the outcome (`step_amplitude`)
     u_final      the final state, an N x 3 matrix with columns C, R, rho
 """
-function sweep(path; n_steps = 20, N = 257, kick = 1e-4, seed = 1)
+function sweep(path; n_steps = 81, N = 257, kick = 1e-4, seed = 1)
     rng = Xoshiro(seed)
     s_min, s_max = sweep_range(path)
     s_values = range(s_min, s_max; length = n_steps)
@@ -334,20 +338,17 @@ function sweep(path; n_steps = 20, N = 257, kick = 1e-4, seed = 1)
 end
 
 """
-    all_sweeps(; n_steps = 20, n_steps_hopf = 41)
+    all_sweeps(; n_steps = 81)
 
 A sweep (`sweep`) along every path from `onset_paths`, steady-state paths
-first, then Hopf paths.  Steady-state sweeps take `n_steps` steps each
-way; Hopf sweeps take `n_steps_hopf`, so that about half of them lie in
-the narrow Hopf region (see `sweep_range`).  Returns a vector with one
-named tuple (path, steps) per sweep.
+first, then Hopf paths, each taking `n_steps` steps each way.  Returns a
+vector with one named tuple (path, steps) per sweep.
 """
-function all_sweeps(; n_steps = 20, n_steps_hopf = 41)
+function all_sweeps(; n_steps = 81)
     sweeps = []
     for kind in (:steady_state, :hopf)
-        steps_per_sweep = (kind == :steady_state) ? n_steps : n_steps_hopf
         for path in onset_paths(kind)
-            push!(sweeps, (path = path, steps = sweep(path; n_steps = steps_per_sweep)))
+            push!(sweeps, (path = path, steps = sweep(path; n_steps = n_steps)))
         end
     end
     return sweeps
@@ -440,4 +441,69 @@ function plot_sweeps(sweeps)
     panels = [plot_sweep(sweep.path, sweep.steps) for sweep in sweeps]
     return plot(panels...; layout = (length(panels), 1), size = (900, 300 * length(panels)),
                 left_margin = 5Plots.mm)
+end
+
+## -------------------------- saving and loading ----------------------
+# The columns of a saved sweep file, one row per step.  Enough to redraw
+# `plot_sweeps` without running the sweeps again; the final states are
+# not kept.
+const sweep_columns = ["kind", "k", "direction", "s", "C_2", "C_3", "status",
+                       "dominant_k", "uniform", "oscillating", "amplitude"]
+
+"""
+    save_sweeps(sweeps, file)
+
+Write the sweeps from `all_sweeps` to `file` as CSV, one row per step
+(`sweep_columns`).  `dominant_k` and `uniform` are empty when the step
+has no steady state, `uniform` is also empty for a pattern (k >= 1), and
+`oscillating` is empty when the step does not oscillate.
+"""
+function save_sweeps(sweeps, file)
+    text(x) = (x === nothing) ? "" : string(x)
+    open(file, "w") do io
+        println(io, join(sweep_columns, ","))
+        for sweep in sweeps, step in sweep.steps
+            dominant_k = (step.dominant === nothing) ? nothing : step.dominant.k
+            uniform    = (step.dominant === nothing) ? nothing : step.dominant.uniform
+            row = [sweep.path.kind, sweep.path.k, step.direction, step.s, step.C_2, step.C_3,
+                   step.status, dominant_k, uniform, step.oscillating, step.amplitude]
+            println(io, join(text.(row), ","))
+        end
+    end
+end
+
+"""
+    load_sweeps(file)
+
+Read a file written by `save_sweeps` back into the form returned by
+`all_sweeps`, so it can be passed to `plot_sweeps`.  Each path has only
+`kind` and `k`, and each step has every field of `sweep` except `u_final`.
+"""
+function load_sweeps(file)
+    symbol_or_nothing(x) = isempty(x) ? nothing : Symbol(x)
+    int_or_nothing(x)    = isempty(x) ? nothing : parse(Int, x)
+
+    lines = readlines(file)
+    lines[1] == join(sweep_columns, ",") || error("$file is not a file written by save_sweeps")
+
+    sweeps = []
+    for line in lines[2:end]
+        kind, k, direction, s, C_2, C_3, status, dominant_k, uniform, oscillating, amplitude =
+            split(line, ","; keepempty = true)
+        path = (kind = Symbol(kind), k = parse(Int, k))
+
+        dominant = isempty(dominant_k) ? nothing :
+                   (k = parse(Int, dominant_k), runner_up = nothing, uniform = symbol_or_nothing(uniform))
+        step = (direction = Symbol(direction), s = parse(Float64, s),
+                C_2 = parse(Float64, C_2), C_3 = parse(Float64, C_3),
+                status = symbol_or_nothing(status), dominant = dominant,
+                oscillating = int_or_nothing(oscillating), amplitude = parse(Float64, amplitude))
+
+        # a new sweep starts wherever the path changes
+        if isempty(sweeps) || sweeps[end].path != path
+            push!(sweeps, (path = path, steps = []))
+        end
+        push!(sweeps[end].steps, step)
+    end
+    return sweeps
 end
